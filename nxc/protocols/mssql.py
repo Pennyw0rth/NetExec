@@ -310,12 +310,17 @@ class mssql(connection):
         if len(self.mssql_instances) > 0:
             self.logger.display("SQL Browser is enabled, listing instances :")
             # Get information about instances
+            self.logger.highlight(f"{'Instance name':<20} {'Port':<5} {'Named pipe':<30} {'Version'}")
+            self.logger.highlight(f"{'-------------':<20} {'----':<5} {'----------':<30} {'-------'}")
             for index, instance in enumerate(self.mssql_instances):
                 instance_name = instance.get("InstanceName")
-                instance_port = instance.get("tcp", None)
-                instance_np = instance.get("np", None)
-                instance_version = instance.get("Version", None)
-                self.logger.success(f"#{index} {instance_name} (port:{instance_port}) (np:{instance_np}) (version:{instance_version})")
+                instance_port = instance.get("tcp", "")
+                instance_np = instance.get("np", "")
+                if instance_np:
+                    instance_np = instance.get("np", "").split("pipe\\")[1]
+                instance_version = instance.get("Version", "")
+                self.logger.highlight(f"{instance_name:<20} {instance_port:<5} {instance_np:<30} {instance_version}")
+                #self.logger.success(f"#{index} {instance_name} (port:{instance_port}) (np:{instance_np}) (version:{instance_version})")
         else:
             self.logger.fail("No instance to enumerate")
 
