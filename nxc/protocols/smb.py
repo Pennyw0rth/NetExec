@@ -252,6 +252,16 @@ class smb(connection):
             except Exception as e:
                 self.logger.debug(f"Error getting hostname from LDAP: {e}")
 
+        if self.kerberos and self.remoteName == "_" and not detect_if_ip(self.host):
+            fqdn = self.host.rstrip(".")
+            if "." in fqdn and sanitize_dns(fqdn, self.logger) == fqdn:
+                self.remoteName = fqdn
+                hostname, domain = fqdn.split(".", 1)
+                if self.hostname == "_":
+                    self.hostname = hostname.upper()
+                if self.targetDomain == "_":
+                    self.targetDomain = domain
+
         if self.kerberos and detect_if_ip(self.host) and (self.remoteName == "_" or detect_if_ip(self.remoteName)):
             try:
                 hostname = socket.gethostbyaddr(self.host)[0].rstrip(".")
