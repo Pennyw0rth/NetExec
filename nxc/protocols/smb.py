@@ -222,7 +222,7 @@ class smb(connection):
         self.hostname = self.host
         self.targetDomain = self.host
         self.remoteName = self.host
-        if not self.no_ntlm:
+        if not self.no_ntlm and (self.conn.getServerDNSHostName() or self.conn.getServerName()):
             # Try to get hostname with getServerDNSHostName as getServerName is truncated to 15 chars
             dns_hostname = sanitize_dns(self.conn.getServerDNSHostName() or self.conn.getServerName(), self.logger).upper()
             if dns_hostname and "." in dns_hostname:
@@ -232,16 +232,14 @@ class smb(connection):
             self.targetDomain = sanitize_dns(self.conn.getServerDNSDomainName() or self.hostname, self.logger)
             # Preserve IP as target if not required by Kerberos to avoid issues when DNS is not resolvable
             self.remoteName = dns_hostname if self.kerberos else self.host
-        # A timed-out SMB probe can leave the Kerberos names empty before we learn whether NTLM is supported.
-        missing_kerberos_names = self.kerberos and "_" in (self.targetDomain, self.remoteName)
-        if self.no_ntlm or missing_kerberos_names:
+        else:
             try:
                 if self.isdc and detect_if_ip(self.host):
                     resolution = LDAPResolution(self.host).get_resolution()
                     if resolution:
                         self.hostname, self.targetDomain, self.remoteName = resolution
                 # If we can't authenticate with NTLM and the target is supplied as a FQDN we must parse it
-                elif self.no_ntlm:
+                else:
                     # Check if the host is a valid IP address, if not we parse the FQDN in the Exception
                     socket.inet_aton(self.host)
                     self.logger.debug("NTLM authentication not available! Authentication will fail without a valid hostname and domain name")
@@ -251,16 +249,6 @@ class smb(connection):
                     self.targetDomain = ".".join(self.host.split(".")[1:])
             except Exception as e:
                 self.logger.debug(f"Error getting hostname from LDAP: {e}")
-
-        if self.kerberos and self.remoteName == "_" and not detect_if_ip(self.host):
-            fqdn = self.host.rstrip(".")
-            if "." in fqdn and sanitize_dns(fqdn, self.logger) == fqdn:
-                self.remoteName = fqdn
-                hostname, domain = fqdn.split(".", 1)
-                if self.hostname == "_":
-                    self.hostname = hostname.upper()
-                if self.targetDomain == "_":
-                    self.targetDomain = domain
 
         if self.kerberos and detect_if_ip(self.host) and (self.remoteName == "_" or detect_if_ip(self.remoteName)):
             try:
@@ -1011,7 +999,6 @@ class smb(connection):
 
     def _is_port_open(self, port, timeout=1):
         """Check if a specific port is open on the target host."""
-        import socket
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
                 sock.settimeout(timeout)
