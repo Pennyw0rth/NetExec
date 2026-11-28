@@ -231,14 +231,16 @@ class smb(connection):
             self.targetDomain = sanitize_dns(self.conn.getServerDNSDomainName() or self.hostname, self.logger)
             # Preserve IP as target if not required by Kerberos to avoid issues when DNS is not resolvable
             self.remoteName = dns_hostname if self.kerberos else self.host
-        else:
+        # A timed-out SMB probe can leave the Kerberos names empty before we learn whether NTLM is supported.
+        missing_kerberos_names = self.kerberos and "_" in (self.targetDomain, self.remoteName)
+        if self.no_ntlm or missing_kerberos_names:
             try:
-                # If we know the host is a DC we can still get the hostname over LDAP if NTLM is not available
                 if self.isdc and detect_if_ip(self.host):
-                    self.hostname, self.domain, self.remoteName = LDAPResolution(self.host).get_resolution()
-                    self.targetDomain = self.domain
+                    resolution = LDAPResolution(self.host).get_resolution()
+                    if resolution:
+                        self.hostname, self.targetDomain, self.remoteName = resolution
                 # If we can't authenticate with NTLM and the target is supplied as a FQDN we must parse it
-                else:
+                elif self.no_ntlm:
                     # Check if the host is a valid IP address, if not we parse the FQDN in the Exception
                     import socket
                     socket.inet_aton(self.host)
