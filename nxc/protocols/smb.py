@@ -2,6 +2,7 @@ import ntpath
 import binascii
 import os
 import re
+import socket
 import struct
 import ipaddress
 from pathlib import Path
@@ -242,7 +243,6 @@ class smb(connection):
                 # If we can't authenticate with NTLM and the target is supplied as a FQDN we must parse it
                 elif self.no_ntlm:
                     # Check if the host is a valid IP address, if not we parse the FQDN in the Exception
-                    import socket
                     socket.inet_aton(self.host)
                     self.logger.debug("NTLM authentication not available! Authentication will fail without a valid hostname and domain name")
             except OSError:
@@ -251,6 +251,18 @@ class smb(connection):
                     self.targetDomain = ".".join(self.host.split(".")[1:])
             except Exception as e:
                 self.logger.debug(f"Error getting hostname from LDAP: {e}")
+
+        if self.kerberos and detect_if_ip(self.host) and (self.remoteName == "_" or detect_if_ip(self.remoteName)):
+            try:
+                hostname = socket.gethostbyaddr(self.host)[0].rstrip(".")
+                target_ip = ipaddress.ip_address(self.host)
+                if "." in hostname and not detect_if_ip(hostname) and sanitize_dns(hostname, self.logger) == hostname:
+                    addresses = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+                    if any(ipaddress.ip_address(address[4][0]) == target_ip for address in addresses):
+                        self.hostname = hostname.split(".", 1)[0].upper()
+                        self.remoteName = hostname
+            except OSError as e:
+                self.logger.debug(f"Reverse lookup failed for {self.host}: {e}")
 
         if self.args.domain:
             self.domain = self.args.domain
