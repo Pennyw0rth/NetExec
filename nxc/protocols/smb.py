@@ -258,6 +258,12 @@ class smb(connection):
             self.domain = CCache.parseFile()[0]
         else:
             self.domain = self.targetDomain
+            if self.kerberos and self.kdcHost and (not self.domain or self.domain == "_" or detect_if_ip(self.domain)):
+                kdc_address = self.resolver(self.kdcHost)
+                if kdc_address:
+                    resolution = LDAPResolution(kdc_address["host"]).get_resolution()
+                    if resolution and resolution[1] != "_":
+                        _, self.domain, _ = resolution
 
         if self.args.local_auth:
             self.domain = self.hostname
