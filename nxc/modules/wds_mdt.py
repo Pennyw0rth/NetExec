@@ -12,6 +12,7 @@ from wim_nxc import WimFile
 
 from nxc.helpers.misc import CATEGORY, decode_text
 from nxc.helpers.path import sanitize_path_component
+from nxc.parsers.ldap_results import parse_result_attributes
 from nxc.paths import NXC_PATH
 from nxc.protocols.smb.remotefile import RemoteFile
 
@@ -20,7 +21,8 @@ class NXCModule:
     """
     Detect WDS/MDT deployment shares and extract credentials from configuration files.
 
-    Inspect REMINST/REMOTEINSTALL and DeploymentShare$ for Bootstrap.ini,
+    Discover AD-published WDS servers over LDAP.
+    Over SMB, inspect REMINST/REMOTEINSTALL and DeploymentShare$ for Bootstrap.ini,
     CustomSettings.ini, Unattend.xml, and candidate WinPE images.
     Download discovered configuration files.
     Extract matching MDT INI and unattended XML files from WIM images, read in place without downloading them.
@@ -33,8 +35,8 @@ class NXCModule:
     """
 
     name = "wds_mdt"
-    description = r"Detect PXE WDS/MDT SMB shares (REMINST\, DeploymentShare$\) and retrieve credentials from deployment files."
-    supported_protocols = ["smb"]
+    description = "Discover AD-published WDS servers over LDAP or retrieve deployment credentials from WDS/MDT shares over SMB."
+    supported_protocols = ["smb", "ldap"]
     category = CATEGORY.CREDENTIAL_DUMPING
 
     # https://learn.microsoft.com/en-us/intune/configmgr/mdt/support-files
@@ -75,12 +77,34 @@ class NXCModule:
         self.context = context
         self.connection = connection
 
+        if connection.protocol == "ldap":
+            self.explore_ldap()
+            return
+
         for share in connection.conn.listShares():
             share = share["shi1_netname"].rstrip("\x00")
             if share.lower() in {"reminst", "remoteinstall"}:
                 self.explore_wds(share)
             elif share.lower() == "deploymentshare$":
                 self.explore_mdt(share)
+
+    def explore_ldap(self):
+        self.context.log.display("Searching for AD-published WDS servers")
+        # https://learn.microsoft.com/en-us/windows/win32/adschema/a-netbootserver
+        entries = self.connection.search("(&(objectClass=connectionPoint)(netbootServer=*))", ["distinguishedName", "netbootServer"])
+        entries = parse_result_attributes(entries)
+        if not entries:
+            self.context.log.fail("No AD-published WDS servers found")
+            return
+
+        for entry in entries:
+            self.context.log.success("Found AD-published WDS server")
+            self.context.log.highlight(f"Server DN: {entry['netbootServer']}")
+            self.context.log.highlight(f"Connection point: {entry['distinguishedName']}")
+            for host in parse_result_attributes(self.connection.search("(objectClass=computer)", ["dNSHostName"], baseDN=entry["netbootServer"])):
+                address = self.connection.resolver(host["dNSHostName"])
+                address = address and address["host"]
+                self.context.log.highlight(f"DNS name: {host['dNSHostName']} ({address or 'N/A'})")
 
     def save_file(self, share, path, content=None):
         try:
