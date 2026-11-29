@@ -170,7 +170,7 @@ class NXCModule:
 
         Returns:
         -------
-            None
+            bool: True as soon as a login that can privesc is found, the one browse_path() returns.
 
         Description:
             This function checks if the user has the necessary privileges to perform impersonation.
@@ -189,7 +189,7 @@ class NXCModule:
         exec_as = self.build_exec_as_from_path(user)
         # do we have any privilege ?
         if self.update_priv(user, exec_as):
-            return
+            return True
         # do we have any grantors ?
         new_grantors = self.get_impersonate_users(exec_as)
         for new_grantor in new_grantors:
@@ -199,8 +199,9 @@ class NXCModule:
                 new_user.parent = user
                 user.grantors.append(new_user)
                 grantors.append(new_grantor)
-                # perform the same check on the grantor
-                self.perform_impersonation_check(new_user, grantors)
+                # perform the same check on the grantor, stop at the first privesc target
+                if self.perform_impersonation_check(new_user, grantors):
+                    return True
 
     def update_priv(self, user: User, exec_as=""):
         """
