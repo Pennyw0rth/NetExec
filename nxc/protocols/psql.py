@@ -1,12 +1,11 @@
+import contextlib
 import os
 import socket
-import ssl
 import struct
 
 import psycopg
 from psycopg import OperationalError
 from termcolor import colored
-import contextlib
 
 from nxc.connection import connection, highlight
 from nxc.logger import NXCAdapter
@@ -57,7 +56,7 @@ class psql(connection):
         })
 
     def enum_host_info(self):
-        self.db.add_host(self.host, self.port, self.remote_version, self.ssl)
+        self.db.add_host(self.host, self.port, None, self.ssl)
 
     def print_host_info(self):
         info = f"{self.remote_version}"
@@ -105,16 +104,6 @@ class psql(connection):
         s = None
         try:
             s = socket.create_connection((self.host, self.port), timeout=self.args.psql_timeout)
-
-            if self.ssl:
-                s.sendall(SSL_REQUEST)
-                if read_exact(s, 1) != b"S":
-                    return False, None
-                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                s = ctx.wrap_socket(s, server_hostname=self.host)
-
             probe_version = (3 << 16) | PROBE_MINOR_VERSION
             s.sendall(startup_packet("postgres", self.args.database, protocol_version=probe_version))
 
