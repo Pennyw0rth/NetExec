@@ -40,8 +40,8 @@ class NXCModule:
             self.port = int(module_options["PORT"])
 
     def on_login(self, context, connection):
-        ntlm.computeResponseNTLMv2 = NXCModule.mod_computeResponseNTLMv2
-        ntlm.getNTLMSSPType3 = NXCModule.mod_getNTLMSSPType3
+        ntlm.computeResponseNTLMv2 = self.mod_computeResponseNTLMv2
+        ntlm.getNTLMSSPType3 = self.mod_getNTLMSSPType3
         try:
             connection.conn.reconnect()
         except SessionError as e:
@@ -59,7 +59,7 @@ class NXCModule:
                 super().__setitem__(key, value)
 
     # Slightly modified version of impackets computeResponseNTLMv2
-    def mod_computeResponseNTLMv2(flags, serverChallenge, clientChallenge, serverName, domain, user, password, lmhash="", nthash="",
+    def mod_computeResponseNTLMv2(self, flags, serverChallenge, clientChallenge, serverName, domain, user, password, lmhash="", nthash="",
                     use_ntlmv2=ntlm.USE_NTLMv2, channel_binding_value=b"", service="cifs", include_mic=False):
 
         responseServerVersion = b"\x01"
@@ -107,7 +107,7 @@ class NXCModule:
 
         return ntChallengeResponse, lmChallengeResponse, sessionBaseKey
 
-    def mod_getNTLMSSPType3(type1, type2, user, password, domain, lmhash="", nthash="", use_ntlmv2=ntlm.USE_NTLMv2, channel_binding_value=b"", service="cifs", version=None, include_mic=False):
+    def mod_getNTLMSSPType3(self, type1, type2, user, password, domain, lmhash="", nthash="", use_ntlmv2=ntlm.USE_NTLMv2, channel_binding_value=b"", service="cifs", version=None, include_mic=False):
         # Safety check in case somebody sent password = None.. That's not allowed. Setting it to '' and hope for the best.
         if password is None:
             password = ""
@@ -137,7 +137,7 @@ class NXCModule:
 
         # Token received and parsed. Depending on the authentication
         # method we will create a valid ChallengeResponse
-        ntlmChallengeResponse = NXCModule.NoMICChallengeResponse(user, password, ntlmChallenge["challenge"])
+        ntlmChallengeResponse = self.NoMICChallengeResponse(user, password, ntlmChallenge["challenge"])
 
         clientChallenge = ntlm.b("".join([random.choice(string.digits + string.ascii_letters) for _ in range(8)]))
 
