@@ -14,7 +14,6 @@ nxc_workspace = nxc_config.get("nxc", "workspace", fallback="default")
 
 Base = declarative_base()
 
-
 class database(BaseDB):
     def __init__(self, db_engine):
         self.CredentialsTable = None
@@ -41,7 +40,6 @@ class database(BaseDB):
         host = Column(String)
         port = Column(Integer)
         banner = Column(String)
-        os = Column(String)
         tls_supported = Column(Boolean)
 
         __table_args__ = (
@@ -82,12 +80,15 @@ class database(BaseDB):
         self.LoggedinRelationsTable = self.reflect_table(self.LoggedInRelation)
         self.AdminRelationsTable = self.reflect_table(self.AdminRelation)
 
-    def add_host(self, host, port, banner, tls_supported, os=None):
+    def add_host(self, host, port, banner, tls_supported):
         """Check if this host has already been added to the database, if not, add it in."""
         hosts = []
         updated_ids = []
 
-        q = select(self.HostsTable).filter(self.HostsTable.c.host == host)
+        q = select(self.HostsTable).filter(
+            self.HostsTable.c.host == host,
+            self.HostsTable.c.port == port,
+            )
         results = self.db_execute(q).all()
         nxc_logger.debug(f"add_host(): Initial hosts results: {results}")
 
@@ -96,7 +97,6 @@ class database(BaseDB):
                 "host": host,
                 "port": port,
                 "banner": banner if banner is not None else "",
-                "os": os if os is not None else "",
                 "tls_supported": tls_supported,
             }
             hosts = [new_host]
@@ -109,8 +109,6 @@ class database(BaseDB):
                     host_data["port"] = port
                 if banner is not None:
                     host_data["banner"] = banner
-                if os is not None:
-                    host_data["os"] = os
                 if tls_supported is not None:
                     host_data["tls_supported"] = tls_supported
                 if host_data not in hosts:
@@ -131,6 +129,7 @@ class database(BaseDB):
         q = select(self.CredentialsTable).filter(
             func.lower(self.CredentialsTable.c.username) == func.lower(username),
             func.lower(self.CredentialsTable.c.credtype) == func.lower(credtype),
+            self.CredentialsTable.c.password == password,
         )
         results = self.db_execute(q).all()
 
@@ -179,6 +178,11 @@ class database(BaseDB):
             self.db_execute(q)
 
     def get_credentials(self, filter_term=None, cred_type=None):
+        """Return credentials using the six-field tuple expected by NetExec.
+
+        The PSQL credential table does not store a domain or pillaged-from
+        value, so those fields are represented as None.
+        """
         q = select(self.CredentialsTable)
         if cred_type:
             q = q.filter(self.CredentialsTable.c.credtype == cred_type)
@@ -186,7 +190,11 @@ class database(BaseDB):
             q = q.filter(self.CredentialsTable.c.id == filter_term)
         elif filter_term:
             q = q.filter(self.CredentialsTable.c.username.like(f"%{filter_term}%"))
-        return self.db_execute(q).all()
+
+        return [
+            (row.id, None, row.username, row.password, row.credtype, None)
+            for row in self.db_execute(q).all()
+        ]
 
     def is_credential_valid(self, credential_id):
         q = select(self.CredentialsTable).filter(self.CredentialsTable.c.id == credential_id)

@@ -20,8 +20,8 @@ class navigator(DatabaseNavigator):
                 [
                     cred[0],
                     str(len(total_users)) + " Host(s)",
-                    cred[1],
                     cred[2],
+                    cred[3],
                     str(len(admin_rels)) + " Host(s)" if admin_rels else "",
                 ]
             )
@@ -50,7 +50,7 @@ class navigator(DatabaseNavigator):
                     h[1],
                     h[2],
                     h[3],
-                    h[5],
+                    h[4],
                     "Pwn3d!" if admin_rels else "",
                 ]
             )
@@ -71,7 +71,7 @@ class navigator(DatabaseNavigator):
                 data = [["HostID", "Host", "Port", "Banner", "TLS Supported"]]
                 host_id_list = [h[0] for h in hosts]
 
-                data += [[h[0], h[1], h[2], h[3], h[5]] for h in hosts]
+                data += [[h[0], h[1], h[2], h[3], h[4]] for h in hosts]
 
                 print_table(data, title="Host")
 
@@ -85,7 +85,7 @@ class navigator(DatabaseNavigator):
                     for link in login_links:
                         creds = self.db.get_credentials(filter_term=link.credid)
                         for cred in creds:
-                            cred_data = [cred[0], cred[1], cred[2]]
+                            cred_data = [cred[0], cred[2], cred[3]]
                             if cred_data not in login_data:
                                 login_data.append(cred_data)
 
@@ -99,7 +99,7 @@ class navigator(DatabaseNavigator):
                     admin_data = [["CredID", "UserName", "Password"]]
                     for cred_id in admin_cred_ids:
                         creds = self.db.get_credentials(filter_term=cred_id)
-                        admin_data.extend([cred[0], cred[1], cred[2]] for cred in creds)
+                        admin_data.extend([cred[0], cred[2], cred[3]] for cred in creds)
                     print_table(admin_data, title="Admin (superuser) Credential(s)")
 
     @staticmethod
@@ -147,8 +147,8 @@ class navigator(DatabaseNavigator):
                 for cred in creds:
                     cred_id = cred[0]
                     cred_id_list.append(cred_id)
-                    username = cred[1]
-                    password = cred[2]
+                    username = cred[2]
+                    password = cred[3]
 
                     cred_data.append([cred_id, username, password])
                 print_table(cred_data, title="Credential(s)")
@@ -164,7 +164,7 @@ class navigator(DatabaseNavigator):
                     for link in logins:
                         hosts = self.db.get_hosts(link.hostid)
                         for h in hosts:
-                            row = [h[0], h[1], h[2], h[3], h[5]]
+                            row = [h[0], h[1], h[2], h[3], h[4]]
                             if row not in access_data:
                                 access_data.append(row)
                             if link.hostid in admin_host_ids and row not in admin_access_data:

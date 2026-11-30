@@ -33,6 +33,11 @@ def startup_packet(user, database, protocol_version=PROTOCOL_VERSION_3_0):
     return struct.pack("!I", len(body) + 4) + body
 
 
+def oneline(e):
+    """Flatten a (possibly multi-line) exception message onto a single line"""
+    return " - ".join(str(e).splitlines())
+
+
 class psql(connection):
     def __init__(self, args, db, host):
         self.protocol = "PSQL"
@@ -81,17 +86,21 @@ class psql(connection):
             with self.conn.cursor() as cur:
                 cur.execute("SHOW server_version")
                 self.remote_version = cur.fetchone()[0]
+                self.db.add_host(self.host, self.port, self.remote_version, self.ssl)
                 cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
                 row = cur.fetchone()
                 self.admin_privs = bool(row[0]) if row else False
         except Exception as e:
-            self.logger.fail(f"Error: {e}")
+            self.logger.fail(f"Error: {oneline(e)}")
 
     def probe_protocol_version(self):
         """
         References:
         - https://www.postgresql.org/docs/current/protocol-message-formats.html#PROTOCOL-MESSAGE-FORMATS-NEGOTIATEPROTOCOLVERSION
         - https://www.postgresql.org/docs/18/protocol-overview.html#PROTOCOL-VERSIONS
+
+        Returns (is_postgres, version): is_postgres is True only if the server replied
+        with a real PostgreSQL backend message type.
         """
         s = None
         try:
@@ -100,7 +109,7 @@ class psql(connection):
             if self.ssl:
                 s.sendall(SSL_REQUEST)
                 if read_exact(s, 1) != b"S":
-                    return None
+                    return False, None
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
@@ -117,11 +126,13 @@ class psql(connection):
                 raw_version = struct.unpack("!I", body[:4])[0]
                 major = raw_version >> 16
                 minor = raw_version & 0xFFFF
-                return f"{major}.{minor}"
-            return None
+                return True, f"{major}.{minor}"
+            if msg_type in (b"R", b"E"):  # AuthenticationRequest / ErrorResponse
+                return True, None
+            return False, None
         except (OSError, struct.error) as e:
-            self.logger.debug(f"Protocol version probe failed: {e}")
-            return None
+            self.logger.debug(f"Protocol version probe failed: {oneline(e)}")
+            return False, None
         finally:
             if s is not None:
                 with contextlib.suppress(OSError):
@@ -138,8 +149,7 @@ class psql(connection):
             # Reference: https://www.postgresql.org/docs/current/protocol-message-formats.html
             if response in (b"S", b"N"):
                 self.ssl = response == b"S"
-                self.postgres = True
-                self.protocol_version = self.probe_protocol_version()
+                self.postgres, self.protocol_version = self.probe_protocol_version()
         except OSError:
             return False
         return self.postgres
@@ -161,13 +171,14 @@ class psql(connection):
             if "password authentication failed" in str(e):
                 self.logger.fail(f"{username}:{process_secret(password)}")
             else:
-                self.logger.fail(f"{username}:{process_secret(password)} {e}")
+                self.logger.fail(f"{username}:{process_secret(password)} {oneline(e)}")
             return False
         except Exception as e:
-            self.logger.fail(f"{username}:{process_secret(password)} Error: {e}")
+            self.logger.fail(f"{username}:{process_secret(password)} Error: {oneline(e)}")
             return False
         hosts = self.db.get_hosts(self.host)
-        host_id = hosts[0].id if hosts else None
+        host = next((entry for entry in hosts if entry.port == self.port), None)
+        host_id = host.id if host is not None else None
         cred_id = self.db.add_credential("plaintext", username, password)
 
         if host_id and cred_id:
@@ -199,7 +210,7 @@ class psql(connection):
                     if not cur.nextset():
                         break
         except Exception as e:
-            self.logger.fail(f"Failed to execute PostgreSQL query: {' - '.join(str(e).splitlines())}")
+            self.logger.fail(f"Failed to execute PostgreSQL query: {oneline(e)}")
 
     def get_file(self):
         for remote_path, local_path in self.args.get_file:
@@ -209,7 +220,7 @@ class psql(connection):
                     f.write(data)
                 self.logger.success(f"Downloaded: {remote_path} -> {local_path}")
             except Exception as e:
-                self.logger.fail(f"Error downloading {remote_path}: {e}")
+                self.logger.fail(f"Error downloading {remote_path}: {oneline(e)}")
 
     def put_file(self):
         for local_path, remote_path in self.args.put_file:
@@ -220,4 +231,4 @@ class psql(connection):
                     self.conn.execute("SELECT lo_unlink(%s)", (oid,))
                 self.logger.success(f"Uploaded: {local_path} -> {remote_path}")
             except Exception as e:
-                self.logger.fail(f"Error uploading {local_path}: {e}")
+                self.logger.fail(f"Error uploading {local_path}: {oneline(e)}")
