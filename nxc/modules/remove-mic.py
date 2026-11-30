@@ -40,8 +40,8 @@ class NXCModule:
             self.port = int(module_options["PORT"])
 
     def on_login(self, context, connection):
-        ntlm.computeResponseNTLMv2 = Modify_Func.mod_computeResponseNTLMv2
-        ntlm.getNTLMSSPType3 = Modify_Func.mod_getNTLMSSPType3
+        ntlm.computeResponseNTLMv2 = NXCModule.mod_computeResponseNTLMv2
+        ntlm.getNTLMSSPType3 = NXCModule.mod_getNTLMSSPType3
         try:
             connection.conn.reconnect()
         except SessionError as e:
@@ -52,8 +52,6 @@ class NXCModule:
         else:
             context.log.highlight("Potentially vulnerable to CVE-2019-1040, next step: https://dirkjanm.io/exploiting-CVE-2019-1040-relay-vulnerabilities-for-rce-and-domain-admin/")
 
-
-class Modify_Func:
     class NoMICChallengeResponse(ntlm.NTLMAuthChallengeResponse):
         # impacket's SMB3 login writes the MIC after getNTLMSSPType3() returns, drop it so the message goes out without one
         def __setitem__(self, key, value):
@@ -139,7 +137,7 @@ class Modify_Func:
 
         # Token received and parsed. Depending on the authentication
         # method we will create a valid ChallengeResponse
-        ntlmChallengeResponse = Modify_Func.NoMICChallengeResponse(user, password, ntlmChallenge["challenge"])
+        ntlmChallengeResponse = NXCModule.NoMICChallengeResponse(user, password, ntlmChallenge["challenge"])
 
         clientChallenge = ntlm.b("".join([random.choice(string.digits + string.ascii_letters) for _ in range(8)]))
 
