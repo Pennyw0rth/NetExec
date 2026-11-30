@@ -6,11 +6,11 @@ import struct
 import psycopg
 from psycopg import OperationalError
 from termcolor import colored
+import contextlib
 
 from nxc.connection import connection, highlight
 from nxc.logger import NXCAdapter
 from nxc.config import process_secret, host_info_colors
-import contextlib
 
 SSL_REQUEST = b"\x00\x00\x00\x08\x04\xd2\x16\x2f"
 PROTOCOL_VERSION_3_0 = (3 << 16) | 0
