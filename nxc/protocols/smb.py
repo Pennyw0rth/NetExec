@@ -1947,8 +1947,25 @@ class smb(connection):
                 self.logger.highlight(f"{member} - {members[member]}")
 
     def groups(self):
-        self.logger.fail("[REMOVED] Arg moved to the ldap protocol")
-        return
+        self.logger.display("Enumerating with SAMRPC protocol")
+        try:
+            groups, members = SamrFunc(self).get_domain_groups(self.args.groups)
+        except DCERPCException as e:
+            self.logger.fail(f"Error enumerating domain groups: {e}")
+            return
+
+        if self.args.groups:
+            if not groups:
+                self.logger.fail(f"Group '{self.args.groups}' not found")
+                return
+            self.logger.success(f"Enumerated members of domain group: {self.args.groups}")
+            for member in sorted(members, key=lambda sid: int(sid.rsplit("-", 1)[-1])):
+                self.logger.highlight(f"{member} - {members[member]}")
+        else:
+            self.logger.display(f"Enumerated {len(groups)} domain groups")
+            self.logger.highlight(f"{'-Group-':<40}{'-RID-':<8}")
+            for group_name, group_rid in groups.items():
+                self.logger.highlight(f"{group_name:<40}{group_rid:<8}")
 
     def users(self):
         if self.args.users:
