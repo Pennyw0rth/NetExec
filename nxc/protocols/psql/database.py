@@ -14,6 +14,7 @@ nxc_workspace = nxc_config.get("nxc", "workspace", fallback="default")
 
 Base = declarative_base()
 
+
 class database(BaseDB):
     def __init__(self, db_engine):
         self.CredentialsTable = None
