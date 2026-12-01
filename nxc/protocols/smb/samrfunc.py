@@ -122,6 +122,8 @@ class SAMRQuery:
 
     def get_domains(self):
         """Calls the hSamrEnumerateDomainsInSamServer() method directly with list comprehension and extracts the "Name" value from each element in the "Buffer" list."""
+        if not self.dce or not self.server_handle:
+            raise samr.DCERPCException("Unable to access SAMR: RPC connection or server handle unavailable")
         domains = samr.hSamrEnumerateDomainsInSamServer(self.dce, self.server_handle)["Buffer"]["Buffer"]
         return [domain["Name"] for domain in domains]
 
