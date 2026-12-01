@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11, <4.0"
 
 [options]
@@ -861,8 +861,8 @@ wheels = [
 
 [[package]]
 name = "impacket"
-version = "0.14.0.dev0+20261028.173308.40b1eb7a"
-source = { git = "https://github.com/fortra/impacket#40b1eb7a0d25e1f378c5824c17a87be3fd44260a" }
+version = "0.14.0.dev0+20261201.170704.631eb8e5"
+source = { git = "https://github.com/fortra/impacket#631eb8e5100817b8ca6e0be08007e09355e25769" }
 dependencies = [
     { name = "charset-normalizer" },
     { name = "flask" },
