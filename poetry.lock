@@ -1059,7 +1059,7 @@ all = ["mypy (>=1.11.2)", "pytest (>=8.3.2)", "ruff (>=0.6.2)"]
 
 [[package]]
 name = "impacket"
-version = "0.14.0.dev0+20261028.173308.40b1eb7a"
+version = "0.14.0.dev0+20261201.164810.a5ea22c9"
 description = "Network protocols Constructors and Dissectors"
 optional = false
 python-versions = "*"
@@ -1083,7 +1083,7 @@ six = "*"
 type = "git"
 url = "https://github.com/fortra/impacket"
 reference = "HEAD"
-resolved_reference = "40b1eb7a0d25e1f378c5824c17a87be3fd44260a"
+resolved_reference = "a5ea22c9267362f50c28b17eb86a8561bfa46d72"
 
 [[package]]
 name = "iniconfig"
