@@ -113,13 +113,11 @@ class psql(connection):
                 raw_version = struct.unpack("!I", body[:4])[0]
                 major = raw_version >> 16
                 minor = raw_version & 0xFFFF
-                return True, f"{major}.{minor}"
-            if msg_type in (b"R", b"E"):  # AuthenticationRequest / ErrorResponse
-                return True, None
-            return False, None
+                self.protocol_version = f"{major}.{minor}"
+            return msg_type in (b"R", b"E", b"v")  # AuthenticationRequest / ErrorResponse
         except (OSError, struct.error) as e:
             self.logger.debug(f"Protocol version probe failed: {oneline(e)}")
-            return False, None
+            return False
         finally:
             if s is not None:
                 with contextlib.suppress(OSError):
@@ -136,10 +134,10 @@ class psql(connection):
             # Reference: https://www.postgresql.org/docs/current/protocol-message-formats.html
             if response in (b"S", b"N"):
                 self.ssl = response == b"S"
-                self.postgres, self.protocol_version = self.probe_protocol_version()
+                return self.probe_protocol_version()
         except OSError:
-            return False
-        return self.postgres
+            self.logger.debug("Failed to connect to the server. Either the server is down or it is not a PostgreSQL server.")
+        return False
 
     def plaintext_login(self, username, password):
         self.username = username
