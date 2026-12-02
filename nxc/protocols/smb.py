@@ -195,6 +195,30 @@ class smb(connection):
 
         return None
 
+    def reverse_lookup(self):
+        """Return the FQDN of the target IP from its PTR record, only if that name resolves back to the same IP"""
+        try:
+            fqdn = sanitize_dns(socket.gethostbyaddr(self.host)[0].rstrip("."), self.logger)
+        except OSError as e:
+            self.logger.debug(f"No reverse lookup for {self.host}: {e}")
+            return None
+        try:
+            addresses = [ipaddress.ip_address(address[4][0]) for address in socket.getaddrinfo(fqdn, None, type=socket.SOCK_STREAM)]
+        except OSError:
+            addresses = []
+        if ipaddress.ip_address(self.host) not in addresses:
+            self.logger.fail(f"Ignoring the reverse lookup of {self.host}: {fqdn} does not resolve back to it")
+            return None
+        return fqdn if "." in fqdn else None
+
+    def get_kdc_domain(self):
+        """With Kerberos and no -d or ccache, return the domain of the --kdcHost DC from its RootDSE: the AS-REQ goes there"""
+        if not self.kerberos or not self.kdcHost or self.args.domain or self.args.use_kcache:
+            return None
+        kdc_address = self.resolver(self.kdcHost)
+        resolution = kdc_address and LDAPResolution(kdc_address["host"]).get_resolution()
+        return resolution[1] if resolution else None
+
     def enum_host_info(self):
         self.local_ip = self.conn.getSMBServer().get_socket().getsockname()[0]
 
@@ -222,9 +246,9 @@ class smb(connection):
         self.hostname = self.host
         self.targetDomain = self.host
         self.remoteName = self.host
-        # NTLM gives no names when it is disabled or when the null session probe timed out, so discover them below
-        ntlm_names = not self.no_ntlm and (self.conn.getServerDNSHostName() or self.conn.getServerName())
-        if ntlm_names:
+        # Take the names from the first source that has them. NTLM gives none when it is disabled or when the null session probe timed out.
+        # A DNS name (FQDN target or reverse lookup) only guesses the realm from its suffix, so with Kerberos the --kdcHost DC gives it instead.
+        if not self.no_ntlm and (self.conn.getServerDNSHostName() or self.conn.getServerName()):
             # Try to get hostname with getServerDNSHostName as getServerName is truncated to 15 chars
             dns_hostname = sanitize_dns(self.conn.getServerDNSHostName() or self.conn.getServerName(), self.logger).upper()
             if dns_hostname and "." in dns_hostname:
@@ -234,39 +258,28 @@ class smb(connection):
             self.targetDomain = sanitize_dns(self.conn.getServerDNSDomainName() or self.hostname, self.logger)
             # Preserve IP as target if not required by Kerberos to avoid issues when DNS is not resolvable
             self.remoteName = dns_hostname if self.kerberos else self.host
-        # If we know the host is a DC we can still get the hostname over LDAP if NTLM is not available
-        elif self.isdc and detect_if_ip(self.host):
-            try:
-                self.hostname, self.targetDomain, self.remoteName = LDAPResolution(self.host).get_resolution()
-            except Exception as e:
-                self.logger.debug(f"Error getting hostname from LDAP: {e}")
+        # If we know the host is a DC we can still get the hostname over LDAP, a failed lookup falls through to the next sources
+        elif self.isdc and detect_if_ip(self.host) and (resolution := LDAPResolution(self.host).get_resolution()):
+            self.hostname, self.targetDomain, self.remoteName = resolution
         # A FQDN target (only with Kerberos, otherwise self.host is the IP) gives the hostname and the domain
         elif not detect_if_ip(self.host) and "." in self.host:
             self.hostname, self.targetDomain = self.host.split(".", 1)
-
-        # An IP target still without a name can get its FQDN from a reverse lookup that resolves back to the same IP
-        if self.hostname == self.host and detect_if_ip(self.host):
-            try:
-                fqdn = socket.gethostbyaddr(self.host)[0].rstrip(".")
-                if "." in fqdn and sanitize_dns(fqdn, self.logger) == fqdn and ipaddress.ip_address(self.host) in [ipaddress.ip_address(address[4][0]) for address in socket.getaddrinfo(fqdn, None, type=socket.SOCK_STREAM)]:
-                    self.remoteName = fqdn
-                    self.hostname, self.targetDomain = fqdn.split(".", 1)
-                    self.hostname = self.hostname.upper()
-            except OSError as e:
-                self.logger.debug(f"No reverse lookup for {self.host}, Kerberos needs a hostname target: {e}")
+            self.domain = self.get_kdc_domain()
+        # An IP target can get its FQDN from a reverse lookup
+        elif detect_if_ip(self.host) and (fqdn := self.reverse_lookup()):
+            self.remoteName = fqdn
+            self.hostname, self.targetDomain = fqdn.split(".", 1)
+            self.hostname = self.hostname.upper()
+            self.domain = self.get_kdc_domain()
+        else:
+            self.domain = self.get_kdc_domain()
 
         if self.args.domain:
             self.domain = self.args.domain
         elif self.args.use_kcache:  # Fixing domain trust, just pull the auth domain out of the ticket
             self.domain = CCache.parseFile()[0]
         else:
-            self.domain = self.targetDomain
-            # Without NTLM the domain may only be a guess (DNS suffix, IP), while the AS-REQ goes to --kdcHost, so use that DC's domain
-            if self.kerberos and self.kdcHost and not ntlm_names:
-                kdc_address = self.resolver(self.kdcHost)
-                resolution = kdc_address and LDAPResolution(kdc_address["host"]).get_resolution()
-                if resolution:
-                    self.domain = resolution[1]
+            self.domain = self.domain or self.targetDomain
 
         if self.args.local_auth:
             self.domain = self.hostname
