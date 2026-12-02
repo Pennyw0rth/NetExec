@@ -40,7 +40,7 @@ def oneline(e):
 class psql(connection):
     def __init__(self, args, db, host):
         self.protocol = "PSQL"
-        self.remote_version = "PostgreSQL"
+        self.remote_version = ""
         self.protocol_version = None
         self.admin_privs = False
         self.postgres = False
@@ -59,12 +59,10 @@ class psql(connection):
         self.db.add_host(self.host, self.port, None, self.ssl)
 
     def print_host_info(self):
-        info = f"{self.remote_version}"
         version_range = self.protocol_version_to_range(self.protocol_version)
-        if version_range:
-            info += f" ({version_range})"
+        info = f"({version_range})" if version_range else ""
         ssl_supported = colored(f"TLS-supported:{self.ssl}", host_info_colors[0] if self.ssl else host_info_colors[1], attrs=["bold"])
-        self.logger.display(f"{info} ({ssl_supported})")
+        self.logger.display(f"PostgreSQL {info} ({ssl_supported})")
 
     @staticmethod
     def protocol_version_to_range(protocol_version):
