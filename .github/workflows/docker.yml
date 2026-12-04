@@ -13,7 +13,9 @@ concurrency:
 
 jobs:
   docker:
-    if: github.event_name != 'pull_request_review' || github.event.review.state == 'APPROVED'
+    if: >-
+      github.repository == 'Pennyw0rth/NetExec' && (github.event_name != 'pull_request_review' ||
+      (github.event.review.state == 'APPROVED' && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.review.author_association)))
     runs-on: ubuntu-latest
     permissions:
       contents: read
