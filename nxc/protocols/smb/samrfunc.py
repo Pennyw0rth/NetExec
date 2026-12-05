@@ -64,7 +64,7 @@ class SamrFunc:
                 continue
             domain_handle = self.samr_query.get_domain_handle(domain)
             domain_groups = self.samr_query.get_domain_groups(domain_handle, group)
-            groups.update(domain_groups)
+            groups.update({name: (rid, *self.samr_query.get_group_info(domain_handle, rid)) for name, rid in domain_groups.items()})
             if group:
                 members.update(self.get_group_members(domain_groups, domain_handle))
         return groups, members
@@ -154,6 +154,15 @@ class SAMRQuery:
     def get_domain_groups(self, domain_handle, group=None):
         groups = {item["Name"]: item["RelativeId"] for item in samr.hSamrEnumerateGroupsInDomain(self.dce, domain_handle)["Buffer"]["Buffer"]}
         return {name: rid for name, rid in groups.items() if not group or name == group}
+
+    def get_group_info(self, domain_handle, group_id):
+        """Returns the member count and description (AdminComment) of a group."""
+        group_handle = samr.hSamrOpenGroup(self.dce, domain_handle, desiredAccess=MAXIMUM_ALLOWED, groupId=group_id)["GroupHandle"]
+        try:
+            info = samr.hSamrQueryInformationGroup(self.dce, group_handle)["Buffer"]["General"]
+        finally:
+            samr.hSamrCloseHandle(self.dce, group_handle)
+        return info["MemberCount"], info["AdminComment"]
 
     def get_group_members(self, domain_handle, group_id):
         group_handle = samr.hSamrOpenGroup(self.dce, domain_handle, desiredAccess=MAXIMUM_ALLOWED, groupId=group_id)["GroupHandle"]
