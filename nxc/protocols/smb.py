@@ -1959,8 +1959,8 @@ class smb(connection):
                 self.logger.fail(f"Group '{self.args.groups}' not found")
                 return
             self.logger.success(f"Enumerated members of domain group: {self.args.groups}")
-            for member in sorted(members, key=lambda sid: int(sid.rsplit("-", 1)[-1])):
-                self.logger.highlight(f"{member} - {members[member]}")
+            for rid in sorted(members):
+                self.logger.highlight(f"{rid} - {members[rid]}")
         else:
             self.logger.display(f"Enumerated {len(groups)} domain groups")
             self.logger.highlight(f"{'-Group-':<40}{'-RID-':<8}")

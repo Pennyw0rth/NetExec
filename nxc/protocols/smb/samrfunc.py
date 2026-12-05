@@ -72,9 +72,9 @@ class SamrFunc:
     def get_group_members(self, groups, domain_handle):
         users = {}
         for group_rid in groups.values():
-            member_sids = self.samr_query.get_group_members(domain_handle, group_rid)
-            member_names = self.lsa_query.lookup_sids(member_sids)
-            users.update(dict(zip(member_sids, member_names, strict=True)))
+            member_rids = self.samr_query.get_group_members(domain_handle, group_rid)
+            member_names = self.samr_query.lookup_rids(domain_handle, member_rids)
+            users.update(dict(zip(member_rids, member_names, strict=True)))
         return users
 
     def get_local_users(self, group, domain_handle):
@@ -157,7 +157,13 @@ class SAMRQuery:
 
     def get_group_members(self, domain_handle, group_id):
         group_handle = samr.hSamrOpenGroup(self.dce, domain_handle, desiredAccess=MAXIMUM_ALLOWED, groupId=group_id)["GroupHandle"]
-        return [member["SidPointer"].formatCanonical() for member in samr.hSamrGetMembersInGroup(self.dce, group_handle)["Members"]["Sids"]]
+        # Unlike aliases, group members are returned as RIDs, not SIDs
+        return [rid["Data"] for rid in samr.hSamrGetMembersInGroup(self.dce, group_handle)["Members"]["Members"]]
+
+    def lookup_rids(self, domain_handle, rids):
+        if not rids:
+            return []
+        return [name["Data"] for name in samr.hSamrLookupIdsInDomain(self.dce, domain_handle, rids)["Names"]["Element"]]
 
 
 class LSAQuery:
