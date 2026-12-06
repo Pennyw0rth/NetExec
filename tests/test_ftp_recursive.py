@@ -53,11 +53,12 @@ class FakeFtpFS:
         return self.tree.get(path.rstrip("/") or "/", [])
 
 
-def make_fs_instance(ftp_module, tree, mlsd_supported=False, max_recurse_depth=50, recursive=True, ignore_empty_folders=False, symlinks=None, files=None):
+def make_fs_instance(ftp_module, tree, mlsd_supported=False, max_recurse_depth=50, recursive=True, ignore_empty_folders=False, symlinks=None, files=None, uniques=None):
     """Fake connection; symlinks maps "/path" -> True/False (target is a directory)."""
     fs = FakeFtpFS(tree)
     symlinks = symlinks or {}
     files = files or {}
+    uniques = uniques or {}
     conn = MagicMock()
     conn.encoding = "utf-8"
     conn.size.side_effect = lambda path: len(files.get(path, b"contents of RETR " + path.encode()))
@@ -70,7 +71,8 @@ def make_fs_instance(ftp_module, tree, mlsd_supported=False, max_recurse_depth=5
                 raise ftp_module.error_perm("502 MLSD not understood")
             for name, is_dir in fs.entries_for(path):
                 kind = "OS.unix=slink:x" if f"{base}/{name}" in symlinks else ("dir" if is_dir else "file")
-                callback(f"type={kind};size=1; {name}")
+                unique = f"unique={uniques[f'{base}/{name}']};" if f"{base}/{name}" in uniques else ""
+                callback(f"type={kind};size=1;{unique} {name}")
         else:
             for name, is_dir in fs.entries_for(path):
                 if f"{base}/{name}" in symlinks:
@@ -103,7 +105,7 @@ def make_fs_instance(ftp_module, tree, mlsd_supported=False, max_recurse_depth=5
     )
     # These methods call other self.<method>() methods on the real ftp class; bind the
     # real implementations onto our SimpleNamespace stand-in so those cross-calls resolve
-    for name in ("list_entries", "list_tree", "download_folder", "get_folder", "get_file", "_retrlines_bounded", "_is_remote_dir", "_max_depth", "_download_limits", "_abort_transfer"):
+    for name in ("list_entries", "list_tree", "download_folder", "get_folder", "get_file", "_retrlines_bounded", "_is_remote_dir", "_max_depth", "_download_limits", "_abort_transfer", "_request_unique_fact", "_seen_before"):
         setattr(instance, name, MethodType(getattr(ftp_module.ftp, name), instance))
     return instance
 
@@ -322,8 +324,9 @@ def test_symlinks_are_resolved_with_cwd_probe(ftp_module):
     symlinks = {"/r/dirlink": True, "/r/filelink": False}
     for mlsd in (True, False):
         instance = make_fs_instance(ftp_module, tree, mlsd_supported=mlsd, symlinks=symlinks)
-        assert instance.list_entries("/r") == [("dirlink", True), ("filelink", False)]
-        assert instance.list_tree("/r") == ["dirlink/", "dirlink/inner.txt", "filelink"]
+        assert instance.list_entries("/r") == [("dirlink", ftp_module.SYMLINK_DIR), ("filelink", False)]
+        # directory links are shown but not followed (no duplicates, no loops)
+        assert instance.list_tree("/r") == ["dirlink/ (symlink, not followed)", "filelink"]
         # the probe always returns to the original working directory
         assert instance.conn.pwd() == "/"
 
@@ -398,3 +401,45 @@ def test_display_safe_escapes_terminal_controls(ftp_module):
 
 def test_parse_mlsd_line(ftp_module):
     assert ftp_module.parse_mlsd_line("Type=dir;Modify=20260101; my dir\r\n") == ("my dir", {"type": "dir", "modify": "20260101"})
+
+
+def test_download_folder_does_not_follow_directory_symlinks(ftp_module, tmp_path):
+    tree = {"/r": [("real", True), ("link", True), ("loop", True)], "/r/real": [("f.txt", False)], "/r/link": [("f.txt", False)]}
+    instance = make_fs_instance(ftp_module, tree, symlinks={"/r/link": True, "/r/loop": True})
+    dest = tmp_path / "out"
+
+    instance.download_folder("/r", str(dest))
+
+    assert (dest / "real" / "f.txt").is_file()
+    assert not (dest / "link").exists()
+    assert not (dest / "loop").exists()
+    retrieved = [c.args[0] for c in instance.conn.retrbinary.call_args_list]
+    assert retrieved == ["RETR /r/real/f.txt"]
+
+
+def test_unique_fact_deduplicates_symlinked_dirs_files_and_loops(ftp_module, tmp_path):
+    # what servers that resolve links in MLSD (e.g. pyftpdlib) report: links look like
+    # plain dirs/files, but share the target's "unique" id
+    tree = {
+        "/r": [("dirlink", True), ("filelink", False), ("sub", True), ("a.txt", False)],
+        "/r/dirlink": [("n.txt", False), ("loop", True)],
+        "/r/sub": [("n.txt", False), ("loop", True)],
+        "/r/dirlink/loop": [("n.txt", False)],
+    }
+    uniques = {"/r/dirlink": "D1", "/r/sub": "D1", "/r/dirlink/loop": "D1", "/r/sub/loop": "D1",
+               "/r/filelink": "F1", "/r/a.txt": "F1", "/r/dirlink/n.txt": "F2", "/r/sub/n.txt": "F2"}
+    instance = make_fs_instance(ftp_module, tree, mlsd_supported=True, uniques=uniques)
+
+    lines = instance.list_tree("/r")
+    assert lines == [
+        "dirlink/", "dirlink/n.txt", "dirlink/loop/ (same object as an entry already listed)",
+        "filelink", "sub/ (same object as an entry already listed)",
+        "a.txt (same object as an entry already listed)",
+    ]
+    instance.conn.sendcmd.assert_any_call("OPTS MLST type;size;modify;unique;")
+
+    dest = tmp_path / "out"
+    instance.download_folder("/r", str(dest))
+    retrieved = [c.args[0] for c in instance.conn.retrbinary.call_args_list]
+    assert retrieved == ["RETR /r/dirlink/n.txt", "RETR /r/filelink"]
+    assert not (dest / "sub").exists()

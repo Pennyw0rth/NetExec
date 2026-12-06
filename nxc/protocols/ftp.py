@@ -19,6 +19,10 @@ MAX_RECURSE_DEPTH_CEILING = 500
 MAX_RECURSE_ENTRIES = 50000
 DEFAULT_RECURSE_DEPTH = 50
 MIB = 1024 * 1024
+# list_entries() marker for a symlink that points to a directory. It is truthy, so it still
+# reads as "a directory", but --tree/--get-folder don't descend into it: following directory
+# links would download the same content twice (link and real path) and loop on links like "x -> ."
+SYMLINK_DIR = "symlink-dir"
 
 
 class DownloadLimitExceeded(Exception):
@@ -229,8 +233,21 @@ class ftp(connection):
             self.logger.debug(f"Failed to return to {original} after probing {path}: {e}")
         return True
 
-    def list_entries(self, path):
+    def _request_unique_fact(self):
+        """Ask MLSD to include the RFC 3659 "unique" fact (a per-object id, e.g. device+inode).
+
+        Servers that support it let the walkers recognise an object they already visited
+        through another name (directory symlinks, loops, file symlinks, bind mounts). Servers
+        that don't simply ignore the request.
+        """
+        with contextlib.suppress(Exception):
+            self.conn.sendcmd("OPTS MLST type;size;modify;unique;")
+
+    def list_entries(self, path, unique_ids=None):
         """List (name, is_dir) tuples for the given remote directory path.
+
+        If unique_ids is a dict, it is filled with name -> MLSD "unique" fact (and "." for the
+        directory itself) for servers that report one.
 
         Prefers MLSD (RFC 3659), which gives a structured type=dir/file listing, and
         falls back to parsing LIST output (Unix and Windows/IIS formats) for servers
@@ -243,6 +260,11 @@ class ftp(connection):
             for line in self._retrlines_bounded(f"MLSD {path}"):
                 name, facts = parse_mlsd_line(line)
                 entry_type = facts.get("type", "").lower()
+                if unique_ids is not None and facts.get("unique"):
+                    if entry_type == "cdir":
+                        unique_ids["."] = facts["unique"]
+                    elif name not in (".", "..") and entry_type != "pdir":
+                        unique_ids[name] = facts["unique"]
                 if not name or name in (".", "..") or entry_type in ("cdir", "pdir"):
                     continue
                 if entry_type.startswith(("os.unix=slink", "os.unix=symlink")):
@@ -253,6 +275,8 @@ class ftp(connection):
             # Any failure (unsupported command, malformed response, ...) falls back to LIST
             self.logger.debug(f"MLSD unavailable for {path} ({e}), falling back to LIST")
             entries = []
+            if unique_ids is not None:
+                unique_ids.clear()
             for line in self._retrlines_bounded(f"LIST {path}"):
                 parsed = parse_list_line(line)
                 if parsed is None:
@@ -263,7 +287,7 @@ class ftp(connection):
                 entries.append(parsed)
 
         base = path.rstrip("/")
-        return [(name, self._is_remote_dir(f"{base}/{name}") if is_dir is None else is_dir) for name, is_dir in entries]
+        return [(name, (SYMLINK_DIR if self._is_remote_dir(f"{base}/{name}") else False) if is_dir is None else is_dir) for name, is_dir in entries]
 
     def _max_depth(self):
         depth = getattr(self.args, "max_recurse_depth", None)
@@ -271,20 +295,32 @@ class ftp(connection):
             depth = DEFAULT_RECURSE_DEPTH
         return max(0, min(depth, MAX_RECURSE_DEPTH_CEILING))
 
-    def list_tree(self, remote_dir, rel_parts=(), depth=0, entry_count=None):
+    def _seen_before(self, state, unique_id):
+        """Record an MLSD unique id; True if this object was already visited under another name."""
+        if not unique_id:
+            return False
+        if unique_id in state["visited"]:
+            return True
+        state["visited"].add(unique_id)
+        return False
+
+    def list_tree(self, remote_dir, rel_parts=(), depth=0, state=None):
         """Recursively list remote_dir (an explicit remote path), returning display lines.
 
         Every directory is addressed by its full remote path (built from remote_dir and the
         raw entry names returned by the server) rather than by changing the connection's
         working directory, so no cwd state is tracked or restored.
 
-        FTP's LIST/MLSD responses give no reliable, cross-server way to detect a symlink
-        loop, so the real guard against a pathological/hostile tree is a hard depth cap
-        (self.args.max_recurse_depth, itself capped) plus a hard cap on the total number of
-        entries processed. One subdirectory that can't be listed doesn't abort its siblings.
+        Directories and files the server reports with an MLSD "unique" id already seen are
+        listed once and marked as duplicates instead of being walked again, which stops
+        symlink loops and double listings. Directory symlinks seen through LIST are shown but
+        not followed. For servers with neither, a hard depth cap (self.args.max_recurse_depth,
+        itself capped) and a total entry cap bound the walk. One subdirectory that can't be
+        listed doesn't abort its siblings.
         """
-        if entry_count is None:
-            entry_count = [0]
+        if state is None:
+            self._request_unique_fact()
+            state = {"entries": 0, "visited": set()}
 
         max_depth = self._max_depth()
         if depth > max_depth:
@@ -292,24 +328,33 @@ class ftp(connection):
             return []
 
         remote_path = "/".join((remote_dir.rstrip("/"), *rel_parts)) if rel_parts else remote_dir
+        unique_ids = {}
         try:
-            entries = self.list_entries(remote_path)
+            entries = self.list_entries(remote_path, unique_ids)
         except Exception as e:
-            self.logger.fail(f"Failed to list {remote_path}: {e}")
+            self.logger.fail(f"Failed to list {display_safe(remote_path)}: {e}")
             return []
+        if depth == 0:
+            self._seen_before(state, unique_ids.get("."))
 
         lines = []
         for name, is_dir in entries:
-            entry_count[0] += 1
-            if entry_count[0] > MAX_RECURSE_ENTRIES:
+            state["entries"] += 1
+            if state["entries"] > MAX_RECURSE_ENTRIES:
                 self.logger.fail(f"Recursive listing exceeded {MAX_RECURSE_ENTRIES} entries, aborting the remainder to bound resource use")
                 return lines
 
             entry_rel = (*rel_parts, name)
             path = "/".join(entry_rel)
+            if is_dir is SYMLINK_DIR:
+                lines.append(f"{path}/ (symlink, not followed)")
+                continue
+            if self._seen_before(state, unique_ids.get(name)):
+                lines.append(f"{path}{'/' if is_dir else ''} (same object as an entry already listed)")
+                continue
             lines.append(f"{path}/" if is_dir else path)
             if is_dir:
-                lines.extend(self.list_tree(remote_dir, entry_rel, depth + 1, entry_count))
+                lines.extend(self.list_tree(remote_dir, entry_rel, depth + 1, state))
         return lines
 
     def _download_limits(self):
@@ -333,7 +378,8 @@ class ftp(connection):
         """
         if state is None:
             file_limit, total_limit = self._download_limits()
-            state = {"entries": 0, "bytes": 0, "paths": set(), "file_limit": file_limit, "total_limit": total_limit}
+            self._request_unique_fact()
+            state = {"entries": 0, "bytes": 0, "paths": set(), "visited": set(), "file_limit": file_limit, "total_limit": total_limit}
 
         max_depth = self._max_depth()
         if depth > max_depth:
@@ -341,11 +387,14 @@ class ftp(connection):
             return True
 
         remote_path = "/".join((remote_dir.rstrip("/"), *rel_parts)) if rel_parts else remote_dir
+        unique_ids = {}
         try:
-            entries = self.list_entries(remote_path)
+            entries = self.list_entries(remote_path, unique_ids)
         except Exception as e:
             self.logger.fail(f"Failed to list {display_safe(remote_path)}: {e}")
             return False
+        if depth == 0:
+            self._seen_before(state, unique_ids.get("."))
 
         destination_path = Path(dest).resolve()
         local_dir = Path(dest, *(sanitize_path_component(part) for part in rel_parts))
@@ -371,6 +420,12 @@ class ftp(connection):
                 return False
 
             entry_rel = (*rel_parts, name)
+            if is_dir is SYMLINK_DIR:
+                self.logger.display(f"Not following directory symlink {display_safe('/'.join(entry_rel))}")
+                continue
+            if self._seen_before(state, unique_ids.get(name)):
+                self.logger.display(f"Skipping {display_safe('/'.join(entry_rel))}: same object as an entry already downloaded (symlink or loop)")
+                continue
             if is_dir:
                 if self.args.recursive:
                     self.download_folder(remote_dir, dest, entry_rel, depth + 1, state)
@@ -446,6 +501,9 @@ class ftp(connection):
                 self.conn.sendcmd("TYPE I")
             if max_bytes is not None:
                 try:
+                    # retrlines() (used for listings) switches the session to ASCII, where
+                    # many servers refuse SIZE
+                    self.conn.voidcmd("TYPE I")
                     reported = self.conn.size(filename)
                 except Exception:
                     reported = None
