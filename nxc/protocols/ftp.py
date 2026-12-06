@@ -1,5 +1,7 @@
+import contextlib
 from io import BytesIO
 import os
+import tempfile
 from pathlib import Path
 import re
 from nxc.config import process_secret
@@ -15,6 +17,28 @@ MAX_RECURSE_DEPTH_CEILING = 500
 # Hard cap on the number of entries a single recursive walk will process, to bound
 # memory/time usage against a server that returns an extremely large or crafted listing
 MAX_RECURSE_ENTRIES = 50000
+DEFAULT_RECURSE_DEPTH = 50
+MIB = 1024 * 1024
+
+
+class DownloadLimitExceeded(Exception):
+    """Raised from a RETR write callback once a file exceeds its byte budget."""
+
+
+def display_safe(text):
+    """Escape control characters in server-supplied text before it reaches the terminal."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(text))
+
+
+def parse_mlsd_line(line):
+    """Parse one MLSD line ("fact=value;fact=value; name") into (name, facts), as ftplib.mlsd does."""
+    facts_found, _, name = line.rstrip("\r\n").partition(" ")
+    facts = {}
+    for fact in facts_found[:-1].split(";"):
+        key, _, value = fact.partition("=")
+        facts[key.lower()] = value
+    return name, facts
+
 
 # Unix `ls -l` style LIST output, e.g.:
 #   drwxr-xr-x    2 user     group        4096 Jan 01 00:00 dirname
@@ -29,20 +53,17 @@ WINDOWS_LIST_RE = re.compile(r"^\d{2}-\d{2}-\d{2,4}\s+\d{2}:\d{2}(?:AM|PM)\s+(?P
 def parse_list_line(line):
     """Parse a single LIST response line (Unix 'ls -l' or Windows/IIS format).
 
-    Returns an (name, is_dir) tuple, or None if the line could not be parsed.
+    Returns a (name, is_dir) tuple, or None if the line could not be parsed. is_dir is
+    None for symlinks: LIST doesn't say whether the target is a directory, so the caller
+    has to resolve it.
     """
     match = UNIX_LIST_RE.match(line)
     if match:
         name = match.group("name")
         entry_type = match.group("type")
         if entry_type == "l" and " -> " in name:
-            # Symlinks are rendered as "name -> target"; we only want the link's own name.
-            # LIST gives us no reliable way to tell whether the target is a directory, so
-            # treat it as a directory candidate: listing/downloading it will try to descend
-            # into it, which safely resolves the question (and a symlink to a file just
-            # fails to list and is skipped, same as any other entry we can't descend into)
-            name = name.split(" -> ", 1)[0]
-            return name, True
+            # Symlinks are rendered as "name -> target"; we only want the link's own name
+            return name.split(" -> ", 1)[0], None
         return name, entry_type == "d"
 
     match = WINDOWS_LIST_RE.match(line)
@@ -79,7 +100,7 @@ class ftp(connection):
         self.logger.display(f"Banner: {self.welcome_banner}")
 
     def create_conn_obj(self):
-        self.conn = FTP()
+        self.conn = FTP(timeout=getattr(self.args, "ftp_timeout", None) or None)
         try:
             self.conn.connect(host=self.host, port=self.port)
         except Exception as e:
@@ -123,7 +144,7 @@ class ftp(connection):
                 # If there are files, then we can list the files
                 self.logger.display("Directory Listing")
                 for file in files:
-                    self.logger.highlight(file)
+                    self.logger.highlight(display_safe(file))
             else:
                 # If the default directory is not specified, then we will list the specified directory
                 self.logger.display(f"Directory Listing for {self.args.ls}")
@@ -135,15 +156,15 @@ class ftp(connection):
                     self.conn.close()
                     return False
                 # List the files in the specified directory
-                files = self.list_directory_full()
+                files = self.list_directory_full() or []
                 for file in files:
-                    self.logger.highlight(file)
+                    self.logger.highlight(display_safe(file))
 
         if self.args.tree:
             target_dir = self.args.tree
             self.logger.display(f"Recursive directory listing for {target_dir}")
             for entry in self.list_tree(target_dir):
-                self.logger.highlight(entry)
+                self.logger.highlight(display_safe(entry))
 
         if self.args.get:
             self.get_file(f"{self.args.get}")
@@ -173,54 +194,82 @@ class ftp(connection):
             return False
         return files
 
-    def list_entries(self, path):
-        """List (name, is_dir) tuples for the given remote directory path.
+    def _retrlines_bounded(self, cmd):
+        """Run a listing command, keeping at most MAX_RECURSE_ENTRIES lines in memory.
 
-        Prefers MLSD (RFC 3659), which gives a structured type=dir/file listing, and
-        falls back to parsing LIST output (Unix and Windows/IIS formats) for servers
-        that don't support MLSD. Caps how many entries a single directory's listing can
-        contribute, so one hostile/crafted directory with a huge number of entries can't
-        exhaust memory before the caller's own total-entry cap ever gets a chance to apply.
+        retrlines has no early-abort hook, so once the cap is hit the remaining lines are
+        drained and discarded, which keeps memory bounded and leaves the control connection
+        in a clean state.
         """
-        entries = []
-        try:
-            for name, facts in self.conn.mlsd(path):
-                if len(entries) >= MAX_RECURSE_ENTRIES:
-                    self.logger.debug(f"MLSD listing of {path} exceeded {MAX_RECURSE_ENTRIES} entries, truncating")
-                    break
-                entry_type = facts.get("type", "")
-                if name in (".", "..") or entry_type in ("cdir", "pdir"):
-                    continue
-                entries.append((name, entry_type == "dir"))
-            return entries
-        except Exception as e:
-            # Any failure (unsupported command, malformed response, ...) falls back to LIST
-            self.logger.debug(f"MLSD unavailable for {path} ({e}), falling back to LIST")
-
-        # retrlines has no early-abort hook, so once truncated we keep draining the data
-        # connection (discarding lines) rather than buffering them, to stay bounded in
-        # memory while still letting the underlying FTP transfer finish cleanly
         lines = []
 
         def collect(line):
             if len(lines) < MAX_RECURSE_ENTRIES:
                 lines.append(line)
 
-        self.conn.retrlines(f"LIST {path}", callback=collect)
-
+        self.conn.retrlines(cmd, callback=collect)
         if len(lines) >= MAX_RECURSE_ENTRIES:
-            self.logger.debug(f"LIST listing of {path} exceeded {MAX_RECURSE_ENTRIES} entries, truncating")
+            self.logger.debug(f"{cmd.split(' ', 1)[0]} listing exceeded {MAX_RECURSE_ENTRIES} entries, truncating")
+        return lines
 
-        for line in lines:
-            parsed = parse_list_line(line)
-            if parsed is None:
-                self.logger.debug(f"Could not parse LIST line: {line!r}")
-                continue
-            name, is_dir = parsed
-            if name in (".", ".."):
-                continue
-            entries.append((name, is_dir))
-        return entries
+    def _is_remote_dir(self, path):
+        """Resolve whether a symlink points to a directory by trying to CWD into it."""
+        try:
+            original = self.conn.pwd()
+        except Exception as e:
+            self.logger.debug(f"PWD failed ({e}), treating {path} as a file")
+            return False
+        try:
+            self.conn.cwd(path)
+        except Exception:
+            return False
+        try:
+            self.conn.cwd(original)
+        except Exception as e:
+            self.logger.debug(f"Failed to return to {original} after probing {path}: {e}")
+        return True
+
+    def list_entries(self, path):
+        """List (name, is_dir) tuples for the given remote directory path.
+
+        Prefers MLSD (RFC 3659), which gives a structured type=dir/file listing, and
+        falls back to parsing LIST output (Unix and Windows/IIS formats) for servers
+        that don't support MLSD. Both are read through _retrlines_bounded, so a single
+        directory can't push more than MAX_RECURSE_ENTRIES lines into memory. Symlinks
+        are resolved with a CWD probe instead of being guessed.
+        """
+        entries = []
+        try:
+            for line in self._retrlines_bounded(f"MLSD {path}"):
+                name, facts = parse_mlsd_line(line)
+                entry_type = facts.get("type", "").lower()
+                if not name or name in (".", "..") or entry_type in ("cdir", "pdir"):
+                    continue
+                if entry_type.startswith(("os.unix=slink", "os.unix=symlink")):
+                    entries.append((name, None))
+                else:
+                    entries.append((name, entry_type == "dir"))
+        except Exception as e:
+            # Any failure (unsupported command, malformed response, ...) falls back to LIST
+            self.logger.debug(f"MLSD unavailable for {path} ({e}), falling back to LIST")
+            entries = []
+            for line in self._retrlines_bounded(f"LIST {path}"):
+                parsed = parse_list_line(line)
+                if parsed is None:
+                    self.logger.debug(f"Could not parse LIST line: {line!r}")
+                    continue
+                if parsed[0] in (".", ".."):
+                    continue
+                entries.append(parsed)
+
+        base = path.rstrip("/")
+        return [(name, self._is_remote_dir(f"{base}/{name}") if is_dir is None else is_dir) for name, is_dir in entries]
+
+    def _max_depth(self):
+        depth = getattr(self.args, "max_recurse_depth", None)
+        if depth is None:
+            depth = DEFAULT_RECURSE_DEPTH
+        return max(0, min(depth, MAX_RECURSE_DEPTH_CEILING))
 
     def list_tree(self, remote_dir, rel_parts=(), depth=0, entry_count=None):
         """Recursively list remote_dir (an explicit remote path), returning display lines.
@@ -237,7 +286,7 @@ class ftp(connection):
         if entry_count is None:
             entry_count = [0]
 
-        max_depth = min(getattr(self.args, "max_recurse_depth", 50) or 50, MAX_RECURSE_DEPTH_CEILING)
+        max_depth = self._max_depth()
         if depth > max_depth:
             self.logger.debug(f"Max recursion depth ({max_depth}) reached under {remote_dir}, not descending further")
             return []
@@ -263,20 +312,30 @@ class ftp(connection):
                 lines.extend(self.list_tree(remote_dir, entry_rel, depth + 1, entry_count))
         return lines
 
-    def download_folder(self, remote_dir, dest, rel_parts=(), depth=0, entry_count=None):
+    def _download_limits(self):
+        """Per-file and total byte budgets for --get-folder (None = unlimited)."""
+        file_mb = getattr(self.args, "max_file_size", None)
+        total_mb = getattr(self.args, "max_total_size", None)
+        return (file_mb * MIB if file_mb else None), (total_mb * MIB if total_mb else None)
+
+    def download_folder(self, remote_dir, dest, rel_parts=(), depth=0, state=None):
         """Recursively download remote_dir (an explicit remote path) into dest.
 
         Mirrors list_tree's explicit-path addressing (no cwd tracking) and depth/entry
         guards. Every path component used to build a local filesystem path is sanitized
         with sanitize_path_component() and the resulting path is double-checked to stay
         under dest, since remote directory/file names are attacker-controlled input from
-        the FTP server. One entry that can't be downloaded or created doesn't abort the
-        rest of the tree - it's logged and skipped.
+        the FTP server. Remote names that sanitize to the same local path are downloaded
+        once and the rest skipped, rather than silently overwriting each other. Per-file
+        and total byte budgets (--max-file-size/--max-total-size) bound disk use. One entry
+        that can't be downloaded or created doesn't abort the rest of the tree - it's
+        logged and skipped.
         """
-        if entry_count is None:
-            entry_count = [0]
+        if state is None:
+            file_limit, total_limit = self._download_limits()
+            state = {"entries": 0, "bytes": 0, "paths": set(), "file_limit": file_limit, "total_limit": total_limit}
 
-        max_depth = min(getattr(self.args, "max_recurse_depth", 50) or 50, MAX_RECURSE_DEPTH_CEILING)
+        max_depth = self._max_depth()
         if depth > max_depth:
             self.logger.debug(f"Max recursion depth ({max_depth}) reached under {remote_dir}, not descending further")
             return True
@@ -285,14 +344,14 @@ class ftp(connection):
         try:
             entries = self.list_entries(remote_path)
         except Exception as e:
-            self.logger.fail(f"Failed to list {remote_path}: {e}")
+            self.logger.fail(f"Failed to list {display_safe(remote_path)}: {e}")
             return False
 
         destination_path = Path(dest).resolve()
         local_dir = Path(dest, *(sanitize_path_component(part) for part in rel_parts))
         resolved_dir = local_dir.resolve()
         if resolved_dir != destination_path and destination_path not in resolved_dir.parents:
-            self.logger.fail(f"Path traversal detected under {remote_path}, skipping")
+            self.logger.fail(f"Path traversal detected under {display_safe(remote_path)}, skipping")
             return False
 
         if not entries and self.args.ignore_empty_folders:
@@ -306,27 +365,47 @@ class ftp(connection):
             return False
 
         for name, is_dir in entries:
-            entry_count[0] += 1
-            if entry_count[0] > MAX_RECURSE_ENTRIES:
+            state["entries"] += 1
+            if state["entries"] > MAX_RECURSE_ENTRIES:
                 self.logger.fail(f"Recursive download exceeded {MAX_RECURSE_ENTRIES} entries, aborting the remainder to bound resource use")
                 return False
 
             entry_rel = (*rel_parts, name)
             if is_dir:
                 if self.args.recursive:
-                    self.download_folder(remote_dir, dest, entry_rel, depth + 1, entry_count)
+                    self.download_folder(remote_dir, dest, entry_rel, depth + 1, state)
                 continue
 
+            remote_file = f"{remote_path.rstrip('/')}/{name}"
             local_path = Path(local_dir, sanitize_path_component(name))
             resolved = local_path.resolve()
             if destination_path not in resolved.parents:
-                self.logger.fail(f"Path traversal detected in {name!r}, skipping")
+                self.logger.fail(f"Path traversal detected in {display_safe(name)!r}, skipping")
                 continue
 
+            # Case-insensitive key: two remote names must not land on the same local file
+            # on case-insensitive filesystems either
+            key = str(resolved).casefold()
+            if key in state["paths"]:
+                self.logger.fail(f"{display_safe(remote_file)} maps to an already downloaded local file {local_path}, skipping")
+                continue
+
+            limit = state["file_limit"]
+            if state["total_limit"] is not None:
+                remaining = state["total_limit"] - state["bytes"]
+                if remaining <= 0:
+                    self.logger.fail(f"--max-total-size reached, not downloading the rest of {display_safe(remote_dir)}")
+                    return False
+                limit = remaining if limit is None else min(limit, remaining)
+
+            state["paths"].add(key)
             try:
-                self.get_file(f"{remote_path}/{name}", dest_path=str(local_path), ensure_binary=False)
+                written = self.get_file(remote_file, dest_path=str(local_path), ensure_binary=False, max_bytes=limit)
             except Exception as e:
-                self.logger.fail(f"Failed to download {remote_path}/{name}: {e}")
+                self.logger.fail(f"Failed to download {display_safe(remote_file)}: {e}")
+                continue
+            if written:
+                state["bytes"] += written
         return True
 
     def get_folder(self):
@@ -338,42 +417,78 @@ class ftp(connection):
                 self.logger.fail(f"Failed to set binary transfer mode: {e}")
                 continue
             if self.download_folder(remote_dir, dest):
-                self.logger.success(f"Folder '{remote_dir}' was downloaded to '{dest}'")
+                self.logger.success(f"Folder '{display_safe(remote_dir)}' was downloaded to '{dest}'")
 
-    def get_file(self, filename, dest_path=None, ensure_binary=True):
-        # dest_path lets callers (e.g. the recursive downloader) choose exactly where the
-        # file lands locally; otherwise it's dropped in the cwd under its remote basename
+    def _abort_transfer(self):
+        """Resync the control connection after a RETR was cut short on our side."""
         try:
-            if dest_path is None:
-                downloaded_file = filename.split("/")[-1]
-            else:
-                downloaded_file = dest_path
-                parent_dir = os.path.dirname(downloaded_file)
-                if parent_dir:
-                    os.makedirs(parent_dir, exist_ok=True)
+            self.conn.voidresp()
+        except Exception as e:
+            self.logger.debug(f"Transfer aborted: {e}")
+
+    def get_file(self, filename, dest_path=None, ensure_binary=True, max_bytes=None):
+        """Download filename to dest_path (or its basename in the cwd).
+
+        The data goes to a temporary file next to the destination and is only renamed into
+        place once the transfer completes, so a failed or oversized transfer leaves nothing
+        behind. With max_bytes set, files the server reports (SIZE) or turns out to be larger
+        are skipped. Returns the number of bytes written (truthy on success), or False.
+        """
+        safe_name = display_safe(filename)
+        downloaded_file = filename.split("/")[-1] if dest_path is None else dest_path
+        parent_dir = os.path.dirname(downloaded_file) or "."
+        tmp_path = None
+        try:
+            os.makedirs(parent_dir, exist_ok=True)
             # Check if the current connection is ASCII (ASCII does not support .size())
             if ensure_binary and self.conn.encoding == "utf-8":
                 # Switch the connection to binary
                 self.conn.sendcmd("TYPE I")
-            # Attempt to download the file
-            with open(downloaded_file, "wb") as f:
-                self.conn.retrbinary(f"RETR {filename}", f.write)
+            if max_bytes is not None:
+                try:
+                    reported = self.conn.size(filename)
+                except Exception:
+                    reported = None
+                if reported is not None and reported > max_bytes:
+                    self.logger.fail(f"Skipping {safe_name}: {reported} bytes exceeds the download limit ({max_bytes} bytes)")
+                    return False
+
+            written = 0
+            fd, tmp_path = tempfile.mkstemp(dir=parent_dir, prefix=".nxc-ftp-", suffix=".part")
+            with os.fdopen(fd, "wb") as f:
+                def write(chunk):
+                    nonlocal written
+                    written += len(chunk)
+                    if max_bytes is not None and written > max_bytes:
+                        raise DownloadLimitExceeded
+                    f.write(chunk)
+
+                try:
+                    self.conn.retrbinary(f"RETR {filename}", write)
+                except DownloadLimitExceeded:
+                    self._abort_transfer()
+                    self.logger.fail(f"Skipping {safe_name}: exceeds the download limit ({max_bytes} bytes)")
+                    return False
+            os.replace(tmp_path, downloaded_file)
+            tmp_path = None
         except error_perm as error_message:
             self.logger.fail(f"Failed to download the file. Response: ({error_message})")
             return False
         except FileNotFoundError:
             self.logger.fail("Failed to download the file. Response: (No such file or directory.)")
             return False
+        except TimeoutError:
+            self.logger.fail(f"Timed out downloading {safe_name}")
+            return False
         except OSError as e:
             self.logger.fail(f"Failed to download the file. Local filesystem error: {e}")
             return False
-        # Check if the file was downloaded
-        if os.path.isfile(downloaded_file):
-            self.logger.success(f"Downloaded: {filename}")
-            return True
-        else:
-            self.logger.fail(f"Failed to download: {filename}")
-            return False
+        finally:
+            if tmp_path is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_path)
+        self.logger.success(f"Downloaded: {safe_name}")
+        return written or True
 
     def put_file(self, local_file, remote_file):
         try:
