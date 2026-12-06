@@ -212,9 +212,7 @@ class smb(connection):
         return fqdn if "." in fqdn else None
 
     def get_kdc_domain(self):
-        """With Kerberos and no -d or ccache, return the domain of the --kdcHost DC from its RootDSE: the AS-REQ goes there"""
-        if not self.kerberos or not self.kdcHost or self.args.domain or self.args.use_kcache:
-            return None
+        """Return the domain of the --kdcHost DC from its RootDSE, None if the lookup fails"""
         kdc_address = self.resolver(self.kdcHost)
         resolution = kdc_address and LDAPResolution(kdc_address["host"]).get_resolution()
         return resolution[1] if resolution else None
@@ -261,25 +259,24 @@ class smb(connection):
         # If we know the host is a DC we can still get the hostname over LDAP, a failed lookup falls through to the next sources
         elif self.isdc and detect_if_ip(self.host) and (resolution := LDAPResolution(self.host).get_resolution()):
             self.hostname, self.targetDomain, self.remoteName = resolution
-        # A FQDN target (only with Kerberos, otherwise self.host is the IP) gives the hostname and the domain
-        elif not detect_if_ip(self.host) and "." in self.host:
-            self.hostname, self.targetDomain = self.host.split(".", 1)
-            self.domain = self.get_kdc_domain()
-        # An IP target can get its FQDN from a reverse lookup
-        elif detect_if_ip(self.host) and (fqdn := self.reverse_lookup()):
-            self.remoteName = fqdn
-            self.hostname, self.targetDomain = fqdn.split(".", 1)
-            self.hostname = self.hostname.upper()
-            self.domain = self.get_kdc_domain()
         else:
-            self.domain = self.get_kdc_domain()
+            # A FQDN target (only with Kerberos, otherwise self.host is the IP) gives the hostname and the domain
+            if not detect_if_ip(self.host) and "." in self.host:
+                self.hostname, self.targetDomain = self.host.split(".", 1)
+            # An IP target can get its FQDN from a reverse lookup
+            elif detect_if_ip(self.host) and (fqdn := self.reverse_lookup()):
+                self.remoteName = fqdn
+                self.hostname, self.targetDomain = fqdn.split(".", 1)
+                self.hostname = self.hostname.upper()
+            if self.kerberos and self.kdcHost and not self.args.domain and not self.args.use_kcache:
+                self.domain = self.get_kdc_domain()
 
         if self.args.domain:
             self.domain = self.args.domain
         elif self.args.use_kcache:  # Fixing domain trust, just pull the auth domain out of the ticket
             self.domain = CCache.parseFile()[0]
-        else:
-            self.domain = self.domain or self.targetDomain
+        elif not self.domain:
+            self.domain = self.targetDomain
 
         if self.args.local_auth:
             self.domain = self.hostname
