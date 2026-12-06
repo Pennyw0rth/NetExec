@@ -47,7 +47,7 @@ def parse_mlsd_line(line):
 # Unix `ls -l` style LIST output, e.g.:
 #   drwxr-xr-x    2 user     group        4096 Jan 01 00:00 dirname
 #   lrwxrwxrwx    1 user     group          10 Jan 01 00:00 link -> target
-UNIX_LIST_RE = re.compile(r"^(?P<type>[-dlbcps])[-rwxXsStT]{9}\s+\d+\s+\S+\s+\S+\s+\d+\s+\w+\s+\d+\s+[\d:]+\s+(?P<name>.+)$")
+UNIX_LIST_RE = re.compile(r"^(?P<type>[-dlbcps])[-rwxXsStT]{9}[.+@]?\s+\d+\s+\S+\s+\S+\s+\d+\s+\w+\s+\d+\s+[\d:]+\s+(?P<name>.+)$")
 # Windows/IIS style LIST output, e.g.:
 #   12-02-26  08:40AM       <DIR>          dirname
 #   12-02-26  08:40AM                 1234 filename
@@ -304,6 +304,22 @@ class ftp(connection):
         state["visited"].add(unique_id)
         return False
 
+    def _root_unique_id(self, path, unique_ids):
+        """Unique id of the directory being walked, so a link back to it (e.g. "loop -> ..") is caught.
+
+        Taken from MLSD's "cdir" entry when the server sends one, otherwise from MLST.
+        """
+        if unique_ids.get("."):
+            return unique_ids["."]
+        try:
+            resp = self.conn.sendcmd(f"MLST {path}")
+        except Exception:
+            return None
+        for line in resp.splitlines()[1:]:
+            if line.startswith(" "):
+                return parse_mlsd_line(line[1:])[1].get("unique")
+        return None
+
     def list_tree(self, remote_dir, rel_parts=(), depth=0, state=None):
         """Recursively list remote_dir (an explicit remote path), returning display lines.
 
@@ -334,8 +350,8 @@ class ftp(connection):
         except Exception as e:
             self.logger.fail(f"Failed to list {display_safe(remote_path)}: {e}")
             return []
-        if depth == 0:
-            self._seen_before(state, unique_ids.get("."))
+        if depth == 0 and unique_ids:
+            self._seen_before(state, self._root_unique_id(remote_path, unique_ids))
 
         lines = []
         for name, is_dir in entries:
@@ -393,8 +409,8 @@ class ftp(connection):
         except Exception as e:
             self.logger.fail(f"Failed to list {display_safe(remote_path)}: {e}")
             return False
-        if depth == 0:
-            self._seen_before(state, unique_ids.get("."))
+        if depth == 0 and unique_ids:
+            self._seen_before(state, self._root_unique_id(remote_path, unique_ids))
 
         destination_path = Path(dest).resolve()
         local_dir = Path(dest, *(sanitize_path_component(part) for part in rel_parts))

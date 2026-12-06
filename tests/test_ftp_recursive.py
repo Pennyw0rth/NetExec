@@ -29,6 +29,9 @@ def ftp_module():
         # returned as unknown (None) and resolved later with a CWD probe
         ("lrwxrwxrwx    1 user     group          10 Jan 01 00:00 link -> /etc", ("link", None)),
         ("lrwxrwxrwx    1 user     group          10 Jan 01 00:00 dirlink -> loop", ("dirlink", None)),
+        # ACL / extended-attribute markers after the permission bits
+        ("drwxr-xr-x+   2 user     group        4096 Jan 01  2025 acl dir", ("acl dir", True)),
+        ("-rw-r--r--@   1 user     group        1234 Jan 01 00:00 xattr.txt", ("xattr.txt", False)),
         ("12-02-26  08:40AM       <DIR>          subdir", ("subdir", True)),
         ("12-02-26  08:40AM                 1234 file.txt", ("file.txt", False)),
         ("total 8", None),
@@ -96,6 +99,15 @@ def make_fs_instance(ftp_module, tree, mlsd_supported=False, max_recurse_depth=5
         writer(files.get(path, f"contents of {cmd}".encode()))
     conn.retrbinary.side_effect = retrbinary
 
+    def sendcmd(cmd):
+        verb, _, path = cmd.partition(" ")
+        if verb == "MLST" and mlsd_supported and path in uniques:
+            return f"250-Listing {path}\n type=dir;unique={uniques[path]}; {path}\n250 End."
+        if verb == "MLST":
+            raise ftp_module.error_perm("501 MLST not supported")
+        return "200 OK"
+    conn.sendcmd.side_effect = sendcmd
+
     instance = SimpleNamespace(
         host="127.0.0.1",
         port=21,
@@ -105,7 +117,7 @@ def make_fs_instance(ftp_module, tree, mlsd_supported=False, max_recurse_depth=5
     )
     # These methods call other self.<method>() methods on the real ftp class; bind the
     # real implementations onto our SimpleNamespace stand-in so those cross-calls resolve
-    for name in ("list_entries", "list_tree", "download_folder", "get_folder", "get_file", "_retrlines_bounded", "_is_remote_dir", "_max_depth", "_download_limits", "_abort_transfer", "_request_unique_fact", "_seen_before"):
+    for name in ("list_entries", "list_tree", "download_folder", "get_folder", "get_file", "_retrlines_bounded", "_is_remote_dir", "_max_depth", "_download_limits", "_abort_transfer", "_request_unique_fact", "_seen_before", "_root_unique_id"):
         setattr(instance, name, MethodType(getattr(ftp_module.ftp, name), instance))
     return instance
 
@@ -443,3 +455,16 @@ def test_unique_fact_deduplicates_symlinked_dirs_files_and_loops(ftp_module, tmp
     retrieved = [c.args[0] for c in instance.conn.retrbinary.call_args_list]
     assert retrieved == ["RETR /r/dirlink/n.txt", "RETR /r/filelink"]
     assert not (dest / "sub").exists()
+
+
+def test_link_back_to_walk_root_is_caught_via_mlst(ftp_module, tmp_path):
+    # pyftpdlib sends no "cdir" entry, so the root's id comes from MLST; "loop -> .." must
+    # then be recognised as the root instead of being walked once more
+    tree = {"/r": [("docs", True), ("big.bin", False)], "/r/docs": [("loop", True), ("a.txt", False)], "/r/docs/loop": [("docs", True), ("big.bin", False)]}
+    uniques = {"/r": "R", "/r/docs": "D", "/r/docs/loop": "R", "/r/big.bin": "B", "/r/docs/a.txt": "A", "/r/docs/loop/docs": "D", "/r/docs/loop/big.bin": "B"}
+    instance = make_fs_instance(ftp_module, tree, mlsd_supported=True, uniques=uniques)
+    assert instance.list_tree("/r") == ["docs/", "docs/loop/ (same object as an entry already listed)", "docs/a.txt", "big.bin"]
+
+    instance.download_folder("/r", str(tmp_path / "out"))
+    retrieved = [c.args[0] for c in instance.conn.retrbinary.call_args_list]
+    assert retrieved == ["RETR /r/docs/a.txt", "RETR /r/big.bin"]
