@@ -1,3 +1,4 @@
+from argparse import BooleanOptionalAction
 from nxc.helpers.args import DisplayDefaultsNotNone
 
 
@@ -7,7 +8,12 @@ def proto_args(parser, parents):
 
     cgroup = ftp_parser.add_argument_group("File Operations")
     cgroup.add_argument("--ls", metavar="DIRECTORY", nargs="?", const=".", help="List all files (including hidden) in the directory")
+    cgroup.add_argument("--tree", metavar="DIRECTORY", nargs="?", const=".", help="Recursively list all files and directories under DIRECTORY")
     cgroup.add_argument("--cat", metavar="FILE", help="Display the contents of a file. Example: --cat /path/to/file")
     cgroup.add_argument("--get", metavar="FILE", help="Download a file")
+    cgroup.add_argument("--get-folder", action="append", nargs=2, metavar=("REMOTE_DIR", "LOCAL_DIR"), help="Recursively download a remote directory, ex: /pub/data data")
+    cgroup.add_argument("--recursive", default=True, action=BooleanOptionalAction, help="Recursively download subdirectories with --get-folder")
+    cgroup.add_argument("--ignore-empty-folders", default=False, action="store_true", help="Ignore empty folders when downloading with --get-folder")
     cgroup.add_argument("--put", metavar=("LOCAL_FILE", "REMOTE_FILE"), nargs=2, help="Upload a file")
+    cgroup.add_argument("--max-recurse-depth", type=int, default=50, help="Maximum directory depth to descend when using --tree/--get-folder")
     return parser
