@@ -43,6 +43,7 @@ from nxc.connection import connection
 from nxc.helpers.bloodhound import add_user_bh
 from nxc.helpers.pfx import certificate_options
 from nxc.helpers.misc import get_bloodhound_info, convert, d2b, parse_argument, sanitize_dns
+from nxc.helpers.trusts import TRUST_DIRECTION, TRUST_TYPE, format_trust_attributes
 from nxc.logger import NXCAdapter
 from nxc.protocols.ldap.bloodhound import BloodHound, resolve_collection_methods
 from nxc.protocols.ldap.gmsa import MSDS_MANAGEDPASSWORD_BLOB
@@ -987,42 +988,9 @@ class ldap(connection):
                 trust_type = int(trust["trustType"])
                 trust_attributes = int(trust["trustAttributes"])
 
-                # See: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e9a2d23c-c31e-4a6f-88a0-6646fdb51a3c
-                trust_attribute_flags = {
-                    0x1:    "Non-Transitive",
-                    0x2:    "Uplevel-Only",
-                    0x4:    "Quarantined Domain",
-                    0x8:    "Forest Transitive",
-                    0x10:   "Cross Organization",
-                    0x20:   "Within Forest",
-                    0x40:   "Treat as External",
-                    0x80:   "Uses RC4 Encryption",
-                    0x200:  "Cross Organization No TGT Delegation",
-                    0x800:  "Cross Organization Enable TGT Delegation",
-                    0x2000: "PAM Trust"
-                }
-
-                # For check if multiple posibble flags, like Uplevel-Only, Treat as External
-                trust_attributes_text = ", ".join(
-                    text for flag, text in trust_attribute_flags.items()
-                    if trust_attributes & flag
-                ) or "Other"  # If Trust attrs not known
-
-                # Convert trust direction/type to human-readable format
-                direction_text = {
-                    0: "Disabled",
-                    1: "Inbound",
-                    2: "Outbound",
-                    3: "Bidirectional",
-                }[trust_direction]
-
-                trust_type_text = {
-                    1: "Windows NT",
-                    2: "Active Directory",
-                    3: "Kerberos",
-                    4: "Unknown",
-                    5: "Azure Active Directory",
-                }[trust_type]
+                trust_attributes_text = format_trust_attributes(trust_attributes)
+                direction_text = TRUST_DIRECTION[trust_direction]
+                trust_type_text = TRUST_TYPE[trust_type]
 
                 self.logger.info(f"Processing trusted domain: {trust_name} ({trust_flat_name})")
                 self.logger.info(f"Trust type: {trust_type_text}, Direction: {direction_text}, Trust Attributes: {trust_attributes_text}")
