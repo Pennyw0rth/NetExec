@@ -117,7 +117,7 @@ def make_fs_instance(ftp_module, tree, mlsd_supported=False, max_recurse_depth=5
     )
     # These methods call other self.<method>() methods on the real ftp class; bind the
     # real implementations onto our SimpleNamespace stand-in so those cross-calls resolve
-    for name in ("list_entries", "list_tree", "download_folder", "get_folder", "get_file", "_retrlines_bounded", "_is_remote_dir", "_max_depth", "_download_limits", "_abort_transfer", "_request_unique_fact", "_seen_before", "_root_unique_id"):
+    for name in ("list_entries", "list_tree", "download_folder", "get_folder", "get_file", "retrlines_bounded", "is_remote_dir", "max_depth", "download_limits", "abort_transfer", "request_unique_fact", "seen_before", "root_unique_id"):
         setattr(instance, name, MethodType(getattr(ftp_module.ftp, name), instance))
     return instance
 
@@ -299,7 +299,7 @@ def test_get_file_dest_path_creates_parent_dirs(ftp_module, tmp_path, monkeypatc
     conn.retrbinary.side_effect = retrbinary
     instance = SimpleNamespace(conn=conn, logger=MagicMock())
     instance.get_file = MethodType(ftp_module.ftp.get_file, instance)
-    instance._abort_transfer = MethodType(ftp_module.ftp._abort_transfer, instance)
+    instance.abort_transfer = MethodType(ftp_module.ftp.abort_transfer, instance)
 
     dest = str(tmp_path / "a" / "b" / "file.txt")
     result = instance.get_file("file.txt", dest_path=dest)

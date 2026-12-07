@@ -1,7 +1,7 @@
 import contextlib
 from io import BytesIO
 import os
-import tempfile
+from uuid import uuid4
 from pathlib import Path
 import re
 from nxc.config import process_secret
@@ -198,7 +198,7 @@ class ftp(connection):
             return False
         return files
 
-    def _retrlines_bounded(self, cmd):
+    def retrlines_bounded(self, cmd):
         """Run a listing command, keeping at most MAX_RECURSE_ENTRIES lines in memory.
 
         retrlines has no early-abort hook, so once the cap is hit the remaining lines are
@@ -216,7 +216,7 @@ class ftp(connection):
             self.logger.debug(f"{cmd.split(' ', 1)[0]} listing exceeded {MAX_RECURSE_ENTRIES} entries, truncating")
         return lines
 
-    def _is_remote_dir(self, path):
+    def is_remote_dir(self, path):
         """Resolve whether a symlink points to a directory by trying to CWD into it."""
         try:
             original = self.conn.pwd()
@@ -233,7 +233,7 @@ class ftp(connection):
             self.logger.debug(f"Failed to return to {original} after probing {path}: {e}")
         return True
 
-    def _request_unique_fact(self):
+    def request_unique_fact(self):
         """Ask MLSD to include the RFC 3659 "unique" fact (a per-object id, e.g. device+inode).
 
         Servers that support it let the walkers recognise an object they already visited
@@ -251,13 +251,13 @@ class ftp(connection):
 
         Prefers MLSD (RFC 3659), which gives a structured type=dir/file listing, and
         falls back to parsing LIST output (Unix and Windows/IIS formats) for servers
-        that don't support MLSD. Both are read through _retrlines_bounded, so a single
+        that don't support MLSD. Both are read through retrlines_bounded, so a single
         directory can't push more than MAX_RECURSE_ENTRIES lines into memory. Symlinks
         are resolved with a CWD probe instead of being guessed.
         """
         entries = []
         try:
-            for line in self._retrlines_bounded(f"MLSD {path}"):
+            for line in self.retrlines_bounded(f"MLSD {path}"):
                 name, facts = parse_mlsd_line(line)
                 entry_type = facts.get("type", "").lower()
                 if unique_ids is not None and facts.get("unique"):
@@ -277,7 +277,7 @@ class ftp(connection):
             entries = []
             if unique_ids is not None:
                 unique_ids.clear()
-            for line in self._retrlines_bounded(f"LIST {path}"):
+            for line in self.retrlines_bounded(f"LIST {path}"):
                 parsed = parse_list_line(line)
                 if parsed is None:
                     self.logger.debug(f"Could not parse LIST line: {line!r}")
@@ -287,15 +287,15 @@ class ftp(connection):
                 entries.append(parsed)
 
         base = path.rstrip("/")
-        return [(name, (SYMLINK_DIR if self._is_remote_dir(f"{base}/{name}") else False) if is_dir is None else is_dir) for name, is_dir in entries]
+        return [(name, (SYMLINK_DIR if self.is_remote_dir(f"{base}/{name}") else False) if is_dir is None else is_dir) for name, is_dir in entries]
 
-    def _max_depth(self):
+    def max_depth(self):
         depth = getattr(self.args, "max_recurse_depth", None)
         if depth is None:
             depth = DEFAULT_RECURSE_DEPTH
         return max(0, min(depth, MAX_RECURSE_DEPTH_CEILING))
 
-    def _seen_before(self, state, unique_id):
+    def seen_before(self, state, unique_id):
         """Record an MLSD unique id; True if this object was already visited under another name."""
         if not unique_id:
             return False
@@ -304,7 +304,7 @@ class ftp(connection):
         state["visited"].add(unique_id)
         return False
 
-    def _root_unique_id(self, path, unique_ids):
+    def root_unique_id(self, path, unique_ids):
         """Unique id of the directory being walked, so a link back to it (e.g. "loop -> ..") is caught.
 
         Taken from MLSD's "cdir" entry when the server sends one, otherwise from MLST.
@@ -335,10 +335,10 @@ class ftp(connection):
         listed doesn't abort its siblings.
         """
         if state is None:
-            self._request_unique_fact()
+            self.request_unique_fact()
             state = {"entries": 0, "visited": set()}
 
-        max_depth = self._max_depth()
+        max_depth = self.max_depth()
         if depth > max_depth:
             self.logger.debug(f"Max recursion depth ({max_depth}) reached under {remote_dir}, not descending further")
             return []
@@ -351,7 +351,7 @@ class ftp(connection):
             self.logger.fail(f"Failed to list {display_safe(remote_path)}: {e}")
             return []
         if depth == 0 and unique_ids:
-            self._seen_before(state, self._root_unique_id(remote_path, unique_ids))
+            self.seen_before(state, self.root_unique_id(remote_path, unique_ids))
 
         lines = []
         for name, is_dir in entries:
@@ -365,7 +365,7 @@ class ftp(connection):
             if is_dir is SYMLINK_DIR:
                 lines.append(f"{path}/ (symlink, not followed)")
                 continue
-            if self._seen_before(state, unique_ids.get(name)):
+            if self.seen_before(state, unique_ids.get(name)):
                 lines.append(f"{path}{'/' if is_dir else ''} (same object as an entry already listed)")
                 continue
             lines.append(f"{path}/" if is_dir else path)
@@ -373,7 +373,7 @@ class ftp(connection):
                 lines.extend(self.list_tree(remote_dir, entry_rel, depth + 1, state))
         return lines
 
-    def _download_limits(self):
+    def download_limits(self):
         """Per-file and total byte budgets for --get-folder (None = unlimited)."""
         file_mb = getattr(self.args, "max_file_size", None)
         total_mb = getattr(self.args, "max_total_size", None)
@@ -393,11 +393,11 @@ class ftp(connection):
         logged and skipped.
         """
         if state is None:
-            file_limit, total_limit = self._download_limits()
-            self._request_unique_fact()
+            file_limit, total_limit = self.download_limits()
+            self.request_unique_fact()
             state = {"entries": 0, "bytes": 0, "paths": set(), "visited": set(), "file_limit": file_limit, "total_limit": total_limit}
 
-        max_depth = self._max_depth()
+        max_depth = self.max_depth()
         if depth > max_depth:
             self.logger.debug(f"Max recursion depth ({max_depth}) reached under {remote_dir}, not descending further")
             return True
@@ -410,7 +410,7 @@ class ftp(connection):
             self.logger.fail(f"Failed to list {display_safe(remote_path)}: {e}")
             return False
         if depth == 0 and unique_ids:
-            self._seen_before(state, self._root_unique_id(remote_path, unique_ids))
+            self.seen_before(state, self.root_unique_id(remote_path, unique_ids))
 
         destination_path = Path(dest).resolve()
         local_dir = Path(dest, *(sanitize_path_component(part) for part in rel_parts))
@@ -439,7 +439,7 @@ class ftp(connection):
             if is_dir is SYMLINK_DIR:
                 self.logger.display(f"Not following directory symlink {display_safe('/'.join(entry_rel))}")
                 continue
-            if self._seen_before(state, unique_ids.get(name)):
+            if self.seen_before(state, unique_ids.get(name)):
                 self.logger.display(f"Skipping {display_safe('/'.join(entry_rel))}: same object as an entry already downloaded (symlink or loop)")
                 continue
             if is_dir:
@@ -490,7 +490,7 @@ class ftp(connection):
             if self.download_folder(remote_dir, dest):
                 self.logger.success(f"Folder '{display_safe(remote_dir)}' was downloaded to '{dest}'")
 
-    def _abort_transfer(self):
+    def abort_transfer(self):
         """Resync the control connection after a RETR was cut short on our side."""
         try:
             self.conn.voidresp()
@@ -528,8 +528,8 @@ class ftp(connection):
                     return False
 
             written = 0
-            fd, tmp_path = tempfile.mkstemp(dir=parent_dir, prefix=".nxc-ftp-", suffix=".part")
-            with os.fdopen(fd, "wb") as f:
+            tmp_path = os.path.join(parent_dir, f".nxc-ftp-{uuid4().hex}.part")
+            with open(tmp_path, "xb") as f:
                 def write(chunk):
                     nonlocal written
                     written += len(chunk)
@@ -540,7 +540,7 @@ class ftp(connection):
                 try:
                     self.conn.retrbinary(f"RETR {filename}", write)
                 except DownloadLimitExceeded:
-                    self._abort_transfer()
+                    self.abort_transfer()
                     self.logger.fail(f"Skipping {safe_name}: exceeds the download limit ({max_bytes} bytes)")
                     return False
             os.replace(tmp_path, downloaded_file)
