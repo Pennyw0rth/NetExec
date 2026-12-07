@@ -2015,7 +2015,6 @@ class smb(connection):
                 domain_name = next(d["Name"] for d in domains if d["Name"].lower() != "builtin")
                 domain_id = samr.hSamrLookupDomainInSamServer(dce, server_handle, domain_name)["DomainId"]
                 domain_handle = samr.hSamrOpenDomain(dce, server_handle, domainId=domain_id)["DomainHandle"]
-                self.logger.success(f"{self.targetDomain} (current domain)")
                 enumeration_context = 0
                 status = STATUS_MORE_ENTRIES
                 while status == STATUS_MORE_ENTRIES:

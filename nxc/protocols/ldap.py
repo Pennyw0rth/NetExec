@@ -1003,14 +1003,13 @@ class ldap(connection):
                 # Try to find domain controllers in trusted domain using DNS
                 # Check if we can resolve the trusted domain's DC using DNS
                 dc_dns_name = f"_ldap._tcp.dc._msdcs.{trust_name}"
+                # One header per trust, then one line per DC, shown even if the SRV lookup fails
+                self.logger.success(f"{trust_name} -> {direction_text} -> {trust_attributes_text}")
                 try:
                     srv_records = resolv.resolve(dc_dns_name, "SRV", tcp=self.args.dns_tcp)
                     self.logger.info(f"Found domain controllers for trusted domain {trust_name} via DNS:")
                     for srv in srv_records:
-                        dc_hostname = str(srv.target).rstrip(".")
-                        self.logger.success(f"Found DC in trusted domain: {colored(dc_hostname, host_info_colors[0], attrs=['bold'])}")
-                        self.logger.highlight(f"{trust_name} -> {direction_text} -> {trust_attributes_text}")
-                        resolve_and_display_hostname(dc_hostname)
+                        resolve_and_display_hostname(str(srv.target).rstrip("."))
                 except Exception as e:
                     self.logger.fail(f"Failed to resolve DCs for {trust_name} via DNS: {e}")
             else:
