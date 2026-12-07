@@ -176,7 +176,7 @@ class ldap(connection):
             elif str(e).find("data 52e") >= 0:
                 ldap_connection = ldap_impacket.LDAPConnection(url=ldap_url, baseDN=self.baseDN, dstIp=self.host, timeout=self.args.ldap_timeout)
                 new_cbv = bytearray(ldap_connection.channel_binding_value)
-                new_cbv[15] = (new_cbv[3] + 1) % 256
+                new_cbv[15] = (new_cbv[15] + 1) % 256
                 ldap_connection.channel_binding_value = bytes(new_cbv)
                 try:
                     ldap_connection.login(user=" ", domain=self.domain)
