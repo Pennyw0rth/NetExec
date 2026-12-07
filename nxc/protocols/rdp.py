@@ -66,19 +66,20 @@ class rdp(connection):
         self.target = None
         self.auth = None
 
+        # asyauth reports the CredSSP errorCode with hex(), so the NTSTATUS keys must be lowercase to match
         self.rdp_error_status = {
             "0xc0000071": "STATUS_PASSWORD_EXPIRED",
             "0xc0000234": "STATUS_ACCOUNT_LOCKED_OUT",
             "0xc0000072": "STATUS_ACCOUNT_DISABLED",
             "0xc0000193": "STATUS_ACCOUNT_EXPIRED",
-            "0xc000006E": "STATUS_ACCOUNT_RESTRICTION",
-            "0xc000006F": "STATUS_INVALID_LOGON_HOURS",
+            "0xc000006e": "STATUS_ACCOUNT_RESTRICTION",
+            "0xc000006f": "STATUS_INVALID_LOGON_HOURS",
             "0xc0000070": "STATUS_INVALID_WORKSTATION",
-            "0xc000015B": "STATUS_LOGON_TYPE_NOT_GRANTED",
+            "0xc000015b": "STATUS_LOGON_TYPE_NOT_GRANTED",
             "0xc0000224": "STATUS_PASSWORD_MUST_CHANGE",
             "0xc0000022": "STATUS_ACCESS_DENIED",
             "0xc000006d": "STATUS_LOGON_FAILURE",
-            "0xc000006a": "STATUS_WRONG_PASSWORD ",
+            "0xc000006a": "STATUS_WRONG_PASSWORD",
             "KDC_ERR_CLIENT_REVOKED": "KDC_ERR_CLIENT_REVOKED",
             "KDC_ERR_PREAUTH_FAILED": "KDC_ERR_PREAUTH_FAILED",
         }
