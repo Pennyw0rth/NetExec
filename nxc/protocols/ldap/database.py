@@ -1,34 +1,16 @@
-
-from sqlalchemy import Boolean, Column, ForeignKeyConstraint, Integer, PrimaryKeyConstraint, String, func, select, delete
+from sqlalchemy import Boolean, Column, Integer, PrimaryKeyConstraint, String, func, select
 from sqlalchemy.dialects.sqlite import Insert  # used for upsert
 from sqlalchemy.orm import declarative_base
 
-from nxc.database import BaseDB, format_host_query
+from nxc.database import UserCredentialDB, UserTable, format_host_query
 from nxc.logger import nxc_logger
 
 Base = declarative_base()
 
 
-class database(BaseDB):
-    def __init__(self, db_engine):
-        self.UsersTable = None
-        self.HostsTable = None
-
-        super().__init__(db_engine)
-
-    class User(Base):
-        __tablename__ = "users"
-        id = Column(Integer)
-        domain = Column(String)
-        username = Column(String)
-        password = Column(String)
-        credtype = Column(String)
-        pillaged_from_hostid = Column(Integer)
-
-        __table_args__ = (
-            PrimaryKeyConstraint("id"),
-            ForeignKeyConstraint(["pillaged_from_hostid"], ["hosts.id"]),
-        )
+class database(UserCredentialDB):
+    class User(UserTable, Base):
+        pass
 
     class Host(Base):
         __tablename__ = "hosts"
@@ -164,50 +146,6 @@ class database(BaseDB):
 
             self.db_execute(q_groups, groups)
 
-    def remove_credentials(self, creds_id):
-        """Removes a credential ID from the database"""
-        del_hosts = []
-        for cred_id in creds_id:
-            q = delete(self.UsersTable).filter(self.UsersTable.c.id == cred_id)
-            del_hosts.append(q)
-        self.db_execute(q)
-
-    def is_credential_valid(self, credential_id):
-        """Check if this credential ID is valid."""
-        q = select(self.UsersTable).filter(
-            self.UsersTable.c.id == credential_id,
-            self.UsersTable.c.password is not None,
-        )
-        results = self.db_execute(q).all()
-        return len(results) > 0
-
-    def get_credentials(self, filter_term=None, cred_type=None):
-        """Return credentials from the database."""
-        # if we're returning a single credential by ID
-        if self.is_credential_valid(filter_term):
-            q = select(self.UsersTable).filter(self.UsersTable.c.id == filter_term)
-        elif cred_type:
-            q = select(self.UsersTable).filter(self.UsersTable.c.credtype == cred_type)
-        # if we're filtering by username
-        elif filter_term and filter_term != "":
-            like_term = func.lower(f"%{filter_term}%")
-            q = select(self.UsersTable).filter(func.lower(self.UsersTable.c.username).like(like_term))
-        # otherwise return all credentials
-        else:
-            q = select(self.UsersTable)
-
-        return self.db_execute(q).all()
-
-    def get_credential(self, cred_type, domain, username, password):
-        q = select(self.UsersTable).filter(
-            self.UsersTable.c.domain == domain,
-            self.UsersTable.c.username == username,
-            self.UsersTable.c.password == password,
-            self.UsersTable.c.credtype == cred_type,
-        )
-        results = self.db_execute(q).first()
-        return results.id
-
     def get_hosts(self, filter_term=None, domain=None):
         """Return hosts from the database."""
         q = select(self.HostsTable)
@@ -229,9 +167,3 @@ class database(BaseDB):
         results = self.db_execute(q).all()
         nxc_logger.debug(f"ldap hosts() - results: {results}")
         return results
-
-    def is_host_valid(self, host_id):
-        """Check if this host ID is valid."""
-        q = select(self.HostsTable).filter(self.HostsTable.c.id == host_id)
-        results = self.db_execute(q).all()
-        return len(results) > 0
