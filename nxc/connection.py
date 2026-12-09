@@ -370,6 +370,8 @@ class connection:
             if isfile(user):
                 with open(user) as user_file:
                     for line in user_file:
+                        if not line.strip():
+                            continue
                         if "\\" in line and len(line.split("\\")) == 2:
                             domain_single, username_single = line.split("\\")
                         else:
@@ -379,7 +381,7 @@ class connection:
                         username.append(username_single.strip())
                         owned.append(False)
             else:
-                if "\\" in user:
+                if "\\" in user and len(user.split("\\")) == 2:
                     domain_single, username_single = user.split("\\")
                 else:
                     domain_single = self.args.domain if hasattr(self.args, "domain") and self.args.domain is not None else self.domain
@@ -411,7 +413,9 @@ class connection:
                     with open(ntlm_hash) as ntlm_hash_file:
                         for i, line in enumerate(ntlm_hash_file):
                             line = line.strip()
-                            if len(line) != 32 and len(line) != 65 and len(line) != 0:
+                            if len(line) == 0:
+                                continue
+                            if len(line) != 32 and len(line) != 65:
                                 self.logger.fail(f"Invalid NTLM hash length on line {(i + 1)} (len {len(line)}): {line}")
                                 continue
                             else:
@@ -461,14 +465,20 @@ class connection:
 
         if self.args.jitter:
             jitter = self.args.jitter
-            if "-" in jitter:
-                start, end = jitter.split("-")
-                jitter = (int(start), int(end))
+            try:
+                if "-" in jitter:
+                    start, end = jitter.split("-")
+                    jitter_range = (int(start), int(end))
+                    if jitter_range[0] > jitter_range[1]:
+                        raise ValueError(f"Invalid jitter range: {jitter}")
+                else:
+                    jitter_range = (0, int(jitter))
+                value = jitter_range[0] if jitter_range[0] == jitter_range[1] else random.choice(range(jitter_range[0], jitter_range[1]))
+            except ValueError:
+                self.logger.error(f"Invalid jitter value: {jitter}, proceeding without throttle")
             else:
-                jitter = (0, int(jitter))
-            value = jitter[0] if jitter[0] == jitter[1] else random.choice(range(jitter[0], jitter[1]))
-            self.logger.debug(f"Throttle authentications: sleeping {value} second(s)")
-            sleep(value)
+                self.logger.debug(f"Throttle authentications: sleeping {value} second(s)")
+                sleep(value)
 
         with sem:
             if self.over_fail_limit(username):
