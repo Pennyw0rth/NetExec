@@ -3,6 +3,7 @@ import csv
 import sys
 import os
 import argparse
+import configparser
 from os import listdir
 from os.path import exists
 from os.path import join as path_join
@@ -59,7 +60,7 @@ def write_list(filename, entries):
 
 def complete_import(text, line):
     """Tab-complete 'import' commands"""
-    commands = ("empire", "metasploit")
+    commands = ("empire",)
     mline = line.partition(" ")[2]
     offs = len(mline) - len(text)
     return [s[offs:] for s in commands if s.startswith(mline)]
@@ -391,15 +392,19 @@ class DatabaseNavigator(cmd.Cmd):
             return
 
         if line == "empire":
-            headers = {"Content-Type": "application/json"}
-            # Pull the username and password from the config file
-            payload = {
-                "username": self.config.get("Empire", "username"),
-                "password": self.config.get("Empire", "password"),
-            }
-            # Pull the host and port from the config file
-            base_url = f"https://{self.config.get('Empire', 'api_host')}:{self.config.get('Empire', 'api_port')}"
+            try:
+                # Pull the username and password from the config file
+                payload = {
+                    "username": self.config.get("Empire", "username"),
+                    "password": self.config.get("Empire", "password"),
+                }
+                # Pull the host and port from the config file
+                base_url = f"https://{self.config.get('Empire', 'api_host')}:{self.config.get('Empire', 'api_port')}"
+            except configparser.Error as e:
+                print(f"[-] Missing or invalid [Empire] section in the nxc config: {e}")
+                return
 
+            headers = {"Content-Type": "application/json"}
             try:
                 r = post(
                     base_url + "/api/admin/login",
@@ -432,6 +437,8 @@ class DatabaseNavigator(cmd.Cmd):
                     print("[-] Error authenticating to Empire's RESTful API server!")
             except ConnectionError as e:
                 print(f"[-] Unable to connect to Empire's RESTful API server: {e}")
+        else:
+            print("[-] unknown import source, usage: import empire")
 
 
 class NXCDBMenu(cmd.Cmd):
