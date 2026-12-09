@@ -132,7 +132,9 @@ class ssh(connection):
             else:
                 self.logger.fail(f"{username}:{process_secret(password)}")
         except IncompatiblePeer as e:
-            self.logger.fail(f"{username}:{process_secret(password)} Incompatible SSH peer: {e}")
+            # Note: an incompatible peer is a target-side limitation, not an authentication
+            # failure - log it as a plain error without a traceback (tests/test_ssh_incompatible_peer.py)
+            self.logger.error(f"Incompatible SSH peer for {username}:{process_secret(password)}, {e}")
         except SSHException as e:
             if "Invalid key" in str(e):
                 self.logger.fail(f"{username}:{process_secret(password)} Could not decrypt private key, invalid password")
