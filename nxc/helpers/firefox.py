@@ -48,7 +48,6 @@ class FirefoxTriage:
     https://github.com/login-securite/DonPAPI
     """
 
-    firefox_generic_path = "Users\\{}\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles"
     gecko_paths = {
         "Firefox": "Users\\{}\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles",
         "Thunderbird": "Users\\{}\\AppData\\Roaming\\Thunderbird\\Profiles",
