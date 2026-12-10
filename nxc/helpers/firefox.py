@@ -49,14 +49,16 @@ class FirefoxTriage:
     """
 
     firefox_generic_path = "Users\\{}\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles"
-    gecko_paths = {"Firefox": "Users\\{}\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles",
-                   "Thunderbird": "Users\\{}\\AppData\\Roaming\\Thunderbird\\Profiles",
-                   "Waterfox": "Users\\{}\\AppData\\Roaming\\Waterfox\\Profiles",
-                   "K-Meleon": "Users\\{}\\AppData\\Roaming\\K-Meleon\\Profiles",
-                   "IceDragon": "Users\\{}\\AppData\\Roaming\\Comodo\\IceDragon\\Profiles",
-                   "Cyberfox": "Users\\{}\\AppData\\Roaming\\8pecxstudios\\Cyberfox\\Profiles",
-                   "BlackHaw": "Users\\{}\\AppData\\Roaming\\NETGATE Technologies\\BlackHaw\\Profiles",
-                   "Pale Moon": "Users\\{}\\AppData\\Roaming\\Moonchild Productions\\Pale Moon\\Profiles"}
+    gecko_paths = {
+        "Firefox": "Users\\{}\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles",
+        "Thunderbird": "Users\\{}\\AppData\\Roaming\\Thunderbird\\Profiles",
+        "Waterfox": "Users\\{}\\AppData\\Roaming\\Waterfox\\Profiles",
+        "K-Meleon": "Users\\{}\\AppData\\Roaming\\K-Meleon\\Profiles",
+        "IceDragon": "Users\\{}\\AppData\\Roaming\\Comodo\\IceDragon\\Profiles",
+        "Cyberfox": "Users\\{}\\AppData\\Roaming\\8pecxstudios\\Cyberfox\\Profiles",
+        "BlackHaw": "Users\\{}\\AppData\\Roaming\\NETGATE Technologies\\BlackHaw\\Profiles",
+        "Pale Moon": "Users\\{}\\AppData\\Roaming\\Moonchild Productions\\Pale Moon\\Profiles"
+    }
     share = "C$"
     false_positive = (
         ".",
