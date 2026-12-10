@@ -195,22 +195,6 @@ class smb(connection):
 
         return None
 
-    def reverse_lookup(self):
-        """Return the FQDN of the target IP from its PTR record, only if that name resolves back to the same IP"""
-        try:
-            fqdn = sanitize_dns(socket.gethostbyaddr(self.host)[0].rstrip("."), self.logger)
-        except OSError as e:
-            self.logger.debug(f"No reverse lookup for {self.host}: {e}")
-            return None
-        try:
-            addresses = [ipaddress.ip_address(address[4][0]) for address in socket.getaddrinfo(fqdn, None, type=socket.SOCK_STREAM)]
-        except OSError:
-            addresses = []
-        if ipaddress.ip_address(self.host) not in addresses:
-            self.logger.fail(f"Ignoring the reverse lookup of {self.host}: {fqdn} does not resolve back to it")
-            return None
-        return fqdn if "." in fqdn else None
-
     def get_kdc_domain(self):
         """Return the domain of the --kdcHost DC from its RootDSE, None if the lookup fails"""
         kdc_address = self.resolver(self.kdcHost)
@@ -245,7 +229,7 @@ class smb(connection):
         self.targetDomain = self.host
         self.remoteName = self.host
         # Take the names from the first source that has them. NTLM gives none when it is disabled or when the null session probe timed out.
-        # A DNS name (FQDN target or reverse lookup) only guesses the realm from its suffix, so with Kerberos the --kdcHost DC gives it instead.
+        # A FQDN target only guesses the realm from its suffix, so the --kdcHost DC gives it instead.
         if not self.no_ntlm and (self.conn.getServerDNSHostName() or self.conn.getServerName()):
             # Try to get hostname with getServerDNSHostName as getServerName is truncated to 15 chars
             dns_hostname = sanitize_dns(self.conn.getServerDNSHostName() or self.conn.getServerName(), self.logger).upper()
@@ -263,12 +247,7 @@ class smb(connection):
             # A FQDN target (only with Kerberos, otherwise self.host is the IP) gives the hostname and the domain
             if not detect_if_ip(self.host) and "." in self.host:
                 self.hostname, self.targetDomain = self.host.split(".", 1)
-            # An IP target can get its FQDN from a reverse lookup
-            elif detect_if_ip(self.host) and (fqdn := self.reverse_lookup()):
-                self.remoteName = fqdn
-                self.hostname, self.targetDomain = fqdn.split(".", 1)
-                self.hostname = self.hostname.upper()
-            if self.kerberos and self.kdcHost and not self.args.domain and not self.args.use_kcache:
+            if self.kdcHost:
                 self.domain = self.get_kdc_domain()
 
         if self.args.domain:
