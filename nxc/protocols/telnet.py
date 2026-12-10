@@ -14,10 +14,9 @@ OPT_ECHO, OPT_SGA = 1, 3
 ANSI_RE = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]")
 LOGIN_RE = re.compile(r"(user ?name|login)\s*:\s*$", re.I)
 PASS_RE = re.compile(r"pass(word)?\s*:\s*$", re.I)
-# A CLI prompt: a non-space char (end of hostname/path) then '#', '>', '$' or '%' at the tail
-PROMPT_RE = re.compile(r"\S[ \t]*[#>$%][ \t]*$")
+# A CLI prompt: a line ending in '#', '>', '$' or '%' (a bare "$ " or "# " shell prompt counts too)
+PROMPT_RE = re.compile(r"(?:^|\n)[^\n]*[#>$%][ \t]*$")
 PAGER_RE = re.compile(r"(-- MORE --|press any key|space to|continue)", re.I)
-FAIL_RE = re.compile(r"(incorrect|invalid|failed|denied|authentication fail)", re.I)
 
 
 def _clean(raw):
@@ -129,23 +128,6 @@ class telnet(connection):
         self.admin_privs = False
         super().__init__(args, db, host)
 
-    def proto_flow(self):
-        self.logger.debug("Kicking off proto_flow")
-        self.proto_logger()
-        if self.create_conn_obj():
-            self.enum_host_info()
-            self.print_host_info()
-            # run on a successful login, or as a null session (e.g. to run an auth-bypass module with no credentials)
-            if self.login() or (self.username == "" and self.password == ""):
-                if hasattr(self.args, "module") and self.args.module:
-                    self.load_modules()
-                    self.logger.debug("Calling modules")
-                    self.call_modules()
-                else:
-                    self.logger.debug("Calling command arguments")
-                    self.call_cmd_args()
-            self.disconnect()
-
     def proto_logger(self):
         self.logger = NXCAdapter(
             extra={
@@ -164,14 +146,14 @@ class telnet(connection):
         return TelnetClient(sock)
 
     def create_conn_obj(self):
-        """Verify the target speaks telnet and grab the initial banner."""
+        """Verify telnet, grab the banner, and keep the client on self.conn for a null-session command (disconnect() cleans up)."""
         try:
             client = self._open_client()
         except OSError:
             return False
         text, _ = client.read_until([LOGIN_RE, PASS_RE, PROMPT_RE], quiet=1.5, cap=self.args.login_wait)
         self.banner = " ".join(text.split())[:120]
-        client.close()
+        self.conn = client
         return True
 
     def enum_host_info(self):
@@ -184,6 +166,10 @@ class telnet(connection):
     def plaintext_login(self, username, password):
         self.username = username
         self.password = password
+        # reset per-login state so a prior success doesn't leak into this attempt (--continue-on-success)
+        self.admin_privs = False
+        self.shell_access = False
+        self.server_os_platform = "Unknown"
         try:
             client = self._open_client()
         except OSError as e:
@@ -203,6 +189,8 @@ class telnet(connection):
             self.logger.fail(f"{username}:{process_secret(password)}")
             return False
 
+        if self.conn:
+            self.conn.close()
         self.conn = client
         cred_id = self.db.add_credential("plaintext", username, password)
         self.check_shell(cred_id, tail)
@@ -217,21 +205,22 @@ class telnet(connection):
         authed = False
         sent_pass = False
         pressed_any = False
+        tail = ""
         text, hit = client.read_until([PROMPT_RE, LOGIN_RE, PASS_RE], quiet=1.5, cap=self.args.login_wait)
         for _ in range(10):
             tail = text[-200:]
-            if hit is PROMPT_RE and not FAIL_RE.search(tail):
+            if hit is PROMPT_RE:   # reaching a shell/CLI prompt means we are in, whatever the login banner said
                 authed = True
                 break
             if hit is LOGIN_RE:
-                if sent_pass:   # a second login prompt after we sent the password means it was rejected
+                if sent_pass:   # re-prompted for a login after we sent the password: rejected
                     break
                 client.sendline(username)
             elif hit is PASS_RE:
+                if sent_pass:   # re-prompted for a password after we sent one: rejected, don't resend it
+                    break
                 client.sendline(password)
                 sent_pass = True
-            elif sent_pass and FAIL_RE.search(tail):
-                break
             elif not pressed_any:   # no prompt yet (e.g. a "press any key" banner): nudge it once
                 client.sendline("")
                 pressed_any = True
@@ -273,8 +262,11 @@ class telnet(connection):
         if not payload:
             return None
 
+        if not self.conn:
+            return None
         self.conn.sendline(payload)
-        out, _ = self.conn.read_until([PROMPT_RE], quiet=1.5, cap=self.args.get_output_timeout)
+        # wait for the prompt (command finished) up to the timeout, not just a brief silence
+        out, _ = self.conn.read_until([PROMPT_RE], quiet=self.args.get_output_timeout, cap=self.args.get_output_timeout)
         # Drop the echoed command line and the trailing prompt line
         lines = out.replace("\r\n", "\n").split("\n")
         # Only strip the first line if it is the command echo (payload as a whole token at the end), not real output that merely contains it
