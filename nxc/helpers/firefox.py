@@ -144,7 +144,7 @@ class FirefoxTriage:
                                     password=password,
                                 )
                                 if self.per_secret_callback is not None:
-                                    self.per_secret_callback(data)
+                                    self.per_secret_callback(data, tag=browser.upper())
                                 firefox_data.append(data)
                     except Exception as e:
                         if "STATUS_OBJECT_PATH_NOT_FOUND" in str(e):
