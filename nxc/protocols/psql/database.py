@@ -18,7 +18,6 @@ Base = declarative_base()
 class database(BaseDB):
     def __init__(self, db_engine):
         self.CredentialsTable = None
-        self.HostsTable = None
         self.LoggedinRelationsTable = None
         self.AdminRelationsTable = None
 
@@ -210,12 +209,6 @@ class database(BaseDB):
             q = format_host_query(q, filter_term, self.HostsTable)
 
         return self.db_execute(q).all()
-
-    def is_host_valid(self, host_id):
-        q = select(self.HostsTable).filter(
-            self.HostsTable.c.id == host_id
-        )
-        return len(self.db_execute(q).all()) > 0
 
     def add_loggedin_relation(self, credential_id, host_id):
         loggedin_relations = []

@@ -9,11 +9,6 @@ BaseTable = declarative_base()
 
 
 class database(BaseDB):
-    def __init__(self, db_engine):
-        self.HostsTable = None
-
-        super().__init__(db_engine)
-
     class Host(BaseTable):
         __tablename__ = "hosts"
         id = Column(Integer)
@@ -106,9 +101,3 @@ class database(BaseDB):
         results = self.db_execute(q).all()
         nxc_logger.debug(f"rdp hosts() - results: {results}")
         return results
-
-    def is_host_valid(self, host_id):
-        """Check if this host ID is valid."""
-        q = select(self.HostsTable).filter(self.HostsTable.c.id == host_id)
-        results = self.db_execute(q).all()
-        return len(results) > 0

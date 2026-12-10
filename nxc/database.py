@@ -1,3 +1,4 @@
+import base64
 import configparser
 import ipaddress
 import platform
@@ -9,13 +10,14 @@ from os.path import join as path_join
 from pathlib import Path
 from threading import Lock
 
-from sqlalchemy import Table, create_engine, MetaData, func
+from sqlalchemy import Column, ForeignKeyConstraint, Integer, MetaData, PrimaryKeyConstraint, String, Table, UniqueConstraint, and_, create_engine, delete, func, or_, select
+from sqlalchemy.dialects.sqlite import Insert  # used for upsert
 from sqlalchemy.exc import (
     IllegalStateChangeError,
     NoInspectionAvailable,
     NoSuchTableError,
 )
-from sqlalchemy.orm import sessionmaker, scoped_session
+from sqlalchemy.orm import declared_attr, sessionmaker, scoped_session
 from nxc.loaders.protocolloader import ProtocolLoader
 from nxc.logger import nxc_logger
 from nxc.paths import WORKSPACE_DIR
@@ -136,12 +138,75 @@ def format_host_query(q, filter_term, HostsTable):
     return q
 
 
+class UserTable:
+    __tablename__ = "users"
+    id = Column(Integer)
+    domain = Column(String)
+    username = Column(String)
+    password = Column(String)
+    credtype = Column(String)
+    pillaged_from_hostid = Column(Integer)
+
+    @declared_attr.directive
+    def __table_args__(cls):
+        return (PrimaryKeyConstraint("id"), ForeignKeyConstraint(["pillaged_from_hostid"], ["hosts.id"]))
+
+
+class AdminRelationTable:
+    __tablename__ = "admin_relations"
+    id = Column(Integer)
+    userid = Column(Integer)
+    hostid = Column(Integer)
+
+    @declared_attr.directive
+    def __table_args__(cls):
+        return (PrimaryKeyConstraint("id"), ForeignKeyConstraint(["userid"], ["users.id"]), ForeignKeyConstraint(["hostid"], ["hosts.id"]))
+
+
+class LoggedInRelationTable:
+    __tablename__ = "loggedin_relations"
+    id = Column(Integer)
+    userid = Column(Integer)
+    hostid = Column(Integer)
+
+    @declared_attr.directive
+    def __table_args__(cls):
+        return (PrimaryKeyConstraint("id"), ForeignKeyConstraint(["userid"], ["users.id"]), ForeignKeyConstraint(["hostid"], ["hosts.id"]))
+
+
+class DpapiSecretTable:
+    __tablename__ = "dpapi_secrets"
+    id = Column(Integer)
+    host = Column(String)
+    dpapi_type = Column(String)
+    windows_user = Column(String)
+    username = Column(String)
+    password = Column(String)
+    url = Column(String)
+
+    @declared_attr.directive
+    def __table_args__(cls):
+        return (PrimaryKeyConstraint("id"), UniqueConstraint("host", "dpapi_type", "windows_user", "username", "password", "url"))
+
+
+class DpapiBackupKeyTable:
+    __tablename__ = "dpapi_backupkey"
+    id = Column(Integer)
+    domain = Column(String)
+    pvk = Column(String)
+
+    @declared_attr.directive
+    def __table_args__(cls):
+        return (PrimaryKeyConstraint("id"), UniqueConstraint("domain"))
+
+
 class BaseDB:
     def __init__(self, db_engine):
         self.db_engine = db_engine
         self.db_path = self.db_engine.url.database
         self.protocol = Path(self.db_path).stem.upper()
         self.metadata = MetaData()
+        self.HostsTable = None
         self.reflect_tables()
         session_factory = sessionmaker(bind=self.db_engine, expire_on_commit=True)
 
@@ -211,3 +276,229 @@ class BaseDB:
     def get_keys(self, key_id=None, cred_id=None):
         """Return an empty list by default. Protocols that support keys (e.g. SSH) override this."""
         return []
+
+    def is_host_valid(self, host_id):
+        """Check if this host ID is valid."""
+        q = select(self.HostsTable).filter(self.HostsTable.c.id == host_id)
+        results = self.db_execute(q).all()
+        return len(results) > 0
+
+
+class UserCredentialDB(BaseDB):
+    def __init__(self, db_engine):
+        self.UsersTable = None
+        super().__init__(db_engine)
+
+    def is_credential_valid(self, credential_id):
+        """Check if this credential ID is valid."""
+        q = select(self.UsersTable).filter(
+            self.UsersTable.c.id == credential_id,
+            self.UsersTable.c.password is not None,
+        )
+        results = self.db_execute(q).all()
+        return len(results) > 0
+
+    def get_credential(self, cred_type, domain, username, password):
+        q = select(self.UsersTable).filter(
+            self.UsersTable.c.domain == domain,
+            self.UsersTable.c.username == username,
+            self.UsersTable.c.password == password,
+            self.UsersTable.c.credtype == cred_type,
+        )
+        results = self.db_execute(q).first()
+        return results.id
+
+    def get_credentials(self, filter_term=None, cred_type=None):
+        """Return credentials from the database."""
+        # if we're returning a single credential by ID
+        if self.is_credential_valid(filter_term):
+            q = select(self.UsersTable).filter(self.UsersTable.c.id == filter_term)
+        elif cred_type:
+            q = select(self.UsersTable).filter(self.UsersTable.c.credtype == cred_type)
+        # if we're filtering by username
+        elif filter_term and filter_term != "":
+            like_term = func.lower(f"%{filter_term}%")
+            q = select(self.UsersTable).filter(func.lower(self.UsersTable.c.username).like(like_term))
+        # otherwise return all credentials
+        else:
+            q = select(self.UsersTable)
+
+        return self.db_execute(q).all()
+
+    def get_credentials_for_users(self, usernames: list[str], cred_type: str | None = None):
+        """Return credentials for a list of users from the database."""
+        if cred_type:
+            q = select(self.UsersTable).filter(
+                self.UsersTable.c.credtype == cred_type,
+                and_(or_(*[self.UsersTable.c.username.like(f"%{name.lower()}%") for name in usernames]))
+            )
+        else:
+            q = select(self.UsersTable).filter(
+                or_(*[self.UsersTable.c.username.like(f"%{name.lower()}%") for name in usernames])
+            )
+
+        return self.db_execute(q).all()
+
+    def remove_credentials(self, creds_id):
+        """Removes a credential ID from the database"""
+        self.db_execute(delete(self.UsersTable).where(self.UsersTable.c.id.in_(creds_id)))
+
+
+class RelationDB(BaseDB):
+    def __init__(self, db_engine):
+        self.AdminRelationsTable = None
+        self.LoggedinRelationsTable = None
+        super().__init__(db_engine)
+
+    def get_admin_relations(self, user_id=None, host_id=None):
+        if user_id:
+            q = select(self.AdminRelationsTable).filter(self.AdminRelationsTable.c.userid == user_id)
+        elif host_id:
+            q = select(self.AdminRelationsTable).filter(self.AdminRelationsTable.c.hostid == host_id)
+        else:
+            q = select(self.AdminRelationsTable)
+
+        return self.db_execute(q).all()
+
+    def remove_admin_relation(self, user_ids=None, host_ids=None):
+        q = delete(self.AdminRelationsTable)
+        if user_ids:
+            for user_id in user_ids:
+                q = q.filter(self.AdminRelationsTable.c.userid == user_id)
+        elif host_ids:
+            for host_id in host_ids:
+                q = q.filter(self.AdminRelationsTable.c.hostid == host_id)
+        self.db_execute(q)
+
+    def get_loggedin_relations(self, user_id=None, host_id=None):
+        q = select(self.LoggedinRelationsTable)  # .returning(self.LoggedinRelationsTable.c.id)
+        if user_id:
+            q = q.filter(self.LoggedinRelationsTable.c.userid == user_id)
+        if host_id:
+            q = q.filter(self.LoggedinRelationsTable.c.hostid == host_id)
+        return self.db_execute(q).all()
+
+    def remove_loggedin_relations(self, user_id=None, host_id=None):
+        q = delete(self.LoggedinRelationsTable)
+        if user_id:
+            q = q.filter(self.LoggedinRelationsTable.c.userid == user_id)
+        elif host_id:
+            q = q.filter(self.LoggedinRelationsTable.c.hostid == host_id)
+        self.db_execute(q)
+
+
+class DpapiDB(BaseDB):
+    def __init__(self, db_engine):
+        self.DpapiSecretsTable = None
+        self.DpapiBackupkeyTable = None
+        super().__init__(db_engine)
+
+    def add_domain_backupkey(self, domain: str, pvk: bytes):
+        """
+        Add domain backupkey
+        :domain is the domain fqdn
+        :pvk is the domain backupkey
+        """
+        q = select(self.DpapiBackupkeyTable).filter(func.lower(self.DpapiBackupkeyTable.c.domain) == func.lower(domain))
+        results = self.db_execute(q).all()
+
+        if not len(results):
+            pvk_encoded = base64.b64encode(pvk)
+            backup_key = {"domain": domain, "pvk": pvk_encoded}
+            try:
+                # TODO: find a way to abstract this away to a single Upsert call
+                q = Insert(self.DpapiBackupkeyTable)  # .returning(self.DpapiBackupkeyTable.c.id)
+
+                self.db_execute(q, [backup_key])  # .scalar()
+                nxc_logger.debug(f"add_domain_backupkey(domain={domain}, pvk={pvk_encoded})")
+            except Exception as e:
+                nxc_logger.debug(f"Issue while inserting DPAPI Backup Key: {e}")
+
+    def get_domain_backupkey(self, domain: str | None = None):
+        """
+        Get domain backupkey
+        :domain is the domain fqdn
+        """
+        q = select(self.DpapiBackupkeyTable)
+        if domain is not None:
+            q = q.filter(func.lower(self.DpapiBackupkeyTable.c.domain) == func.lower(domain))
+        results = self.db_execute(q).all()
+
+        nxc_logger.debug(f"get_domain_backupkey(domain={domain}) => {results}")
+
+        if len(results) > 0:
+            results = [(id_key, domain, base64.b64decode(pvk)) for id_key, domain, pvk in results]
+        return results
+
+    def is_dpapi_secret_valid(self, dpapi_secret_id):
+        """
+        Check if this DPAPI secret ID is valid.
+        :dpapi_secret_id is a primary id
+        """
+        q = select(self.DpapiSecretsTable).filter(func.lower(self.DpapiSecretsTable.c.id) == dpapi_secret_id)
+        results = self.db_execute(q).first()
+        valid = results is not None
+        nxc_logger.debug(f"is_dpapi_secret_valid(dpapi_secret_id={dpapi_secret_id}) => {valid}")
+        return valid
+
+    def add_dpapi_secrets(
+        self,
+        host: str,
+        dpapi_type: str,
+        windows_user: str,
+        username: str,
+        password: str,
+        url: str = "",
+    ):
+        """Add dpapi secrets to nxcdb"""
+        secret = {
+            "host": host,
+            "dpapi_type": dpapi_type,
+            "windows_user": windows_user,
+            "username": username,
+            "password": password,
+            "url": url,
+        }
+        q = Insert(self.DpapiSecretsTable).on_conflict_do_nothing()  # .returning(self.DpapiSecretsTable.c.id)
+
+        self.db_execute(q, [secret])  # .scalar()
+
+        nxc_logger.debug(
+            f"add_dpapi_secrets(host={host}, dpapi_type={dpapi_type}, windows_user={windows_user}, username={username}, password={password}, url={url})")
+
+    def get_dpapi_secrets(
+        self,
+        filter_term=None,
+        host: str | None = None,
+        dpapi_type: str | None = None,
+        windows_user: str | None = None,
+        username: str | None = None,
+        url: str | None = None,
+    ):
+        """Get dpapi secrets from nxcdb"""
+        q = select(self.DpapiSecretsTable)
+
+        if self.is_dpapi_secret_valid(filter_term):
+            q = q.filter(self.DpapiSecretsTable.c.id == filter_term)
+            results = self.db_execute(q).first()
+            # all() returns a list, so we keep the return format the same so consumers don't have to guess
+            return [results]
+        elif host:
+            q = q.filter(self.DpapiSecretsTable.c.host == host)
+            results = self.db_execute(q).first()
+            # all() returns a list, so we keep the return format the same so consumers don't have to guess
+            return [results]
+        elif dpapi_type:
+            q = q.filter(func.lower(self.DpapiSecretsTable.c.dpapi_type) == func.lower(dpapi_type))
+        elif windows_user:
+            like_term = func.lower(f"%{windows_user}%")
+            q = q.filter(func.lower(self.DpapiSecretsTable.c.windows_user).like(like_term))
+        elif username:
+            like_term = func.lower(f"%{username}%")
+            q = q.filter(func.lower(self.DpapiSecretsTable.c.windows_user).like(like_term))
+        elif url:
+            q = q.filter(func.lower(self.DpapiSecretsTable.c.url) == func.lower(url))
+        results = self.db_execute(q).all()
+
+        nxc_logger.debug(f"get_dpapi_secrets(filter_term={filter_term}, host={host}, dpapi_type={dpapi_type}, windows_user={windows_user}, username={username}, url={url}) => {results}")
+        return results
