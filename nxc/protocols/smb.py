@@ -35,7 +35,7 @@ from impacket.dcerpc.v5.srvs import (
 )
 from impacket.dcerpc.v5.rpcrt import DCERPCException
 from impacket.dcerpc.v5.transport import DCERPCTransportFactory
-from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_GSS_NEGOTIATE
+from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHN_LEVEL_NONE
 from impacket.dcerpc.v5.epm import MSRPC_UUID_PORTMAP
 from impacket.dcerpc.v5.samr import SID_NAME_USE
 from impacket.dcerpc.v5.dtypes import MAXIMUM_ALLOWED
@@ -44,7 +44,7 @@ from impacket.krb5.kerberosv5 import SessionKeyDecryptionError, getKerberosTGT, 
 from impacket.krb5.types import KerberosException, Principal
 from impacket.krb5 import constants
 from impacket.dcerpc.v5.dtypes import NULL
-from impacket.dcerpc.v5.dcomrt import DCOMConnection
+from impacket.dcerpc.v5.dcomrt import DCOMConnection, IObjectExporter, IID_IObjectExporter
 from impacket.dcerpc.v5.dcom.wmi import CLSID_WbemLevel1Login, IID_IWbemLevel1Login, IWbemLevel1Login
 from impacket.smb3structs import (
     FILE_ADD_FILE,
@@ -194,6 +194,24 @@ class smb(connection):
 
         return None
 
+    def get_rpc_hostname(self):
+        """Return the NetBIOS name the target reports through the anonymous OXID resolver (IObjectExporter::ServerAlive2), None if the lookup fails"""
+        try:
+            transport = DCERPCTransportFactory(rf"ncacn_ip_tcp:{self.host}[135]")
+            transport.set_connect_timeout(5)
+            dce = transport.get_dce_rpc()
+            dce.connect()
+            dce.set_auth_level(RPC_C_AUTHN_LEVEL_NONE)
+            dce.bind(IID_IObjectExporter)
+            bindings = IObjectExporter(dce).ServerAlive2()
+            dce.disconnect()
+        except Exception as e:
+            self.logger.debug(f"Error retrieving the hostname of {self.host} over RPC: {e}")
+            return None
+        # The bindings list the host's name and its IP addresses
+        name = next((addr for binding in bindings if not detect_if_ip(addr := binding["aNetworkAddr"].rstrip("\x00"))), None)
+        return sanitize_dns(name, self.logger).split(".")[0].upper() if name else None
+
     def enum_host_info(self):
         self.local_ip = self.conn.getSMBServer().get_socket().getsockname()[0]
 
@@ -242,6 +260,10 @@ class smb(connection):
                     # Check if the host is a valid IP address, if not we parse the FQDN in the Exception
                     import socket
                     socket.inet_aton(self.host)
+                    # An IP target still reports its own NetBIOS name over RPC, unlike a reverse DNS lookup that can return a stale name
+                    if rpc_hostname := self.get_rpc_hostname():
+                        self.hostname = rpc_hostname
+                        self.remoteName = rpc_hostname if self.kerberos else self.host
                     self.logger.debug("NTLM authentication not available! Authentication will fail without a valid hostname and domain name")
             except OSError:
                 if self.host.count(".") >= 1:
