@@ -19,7 +19,7 @@ PROMPT_RE = re.compile(r"(?:^|\n)[^\n]*[#>$%][ \t]*$")
 PAGER_RE = re.compile(r"(-- MORE --|press any key|space to|continue)", re.I)
 
 
-def _clean(raw):
+def clean(raw):
     """Strip telnet ANSI escapes and non-printable bytes from a chunk."""
     raw = ANSI_RE.sub(b"", raw)
     return "".join(chr(b) for b in raw if b in (9, 10, 13) or 32 <= b < 127)
@@ -37,11 +37,11 @@ class TelnetClient:
         self.s = sock
         self.inbuf = bytearray()
 
-    def _send(self, data):
+    def send(self, data):
         with contextlib.suppress(OSError):
             self.s.sendall(data)
 
-    def _process_iac(self, data):
+    def process_iac(self, data):
         self.inbuf += data
         out = bytearray()
         i, n = 0, len(self.inbuf)
@@ -56,13 +56,13 @@ class TelnetClient:
                         break
                     opt = self.inbuf[i + 2]
                     if cmd == DO:
-                        self._send(bytes([IAC, WONT, opt]))
+                        self.send(bytes([IAC, WONT, opt]))
                     elif cmd == WILL:
-                        self._send(bytes([IAC, DO, opt]) if opt in (OPT_ECHO, OPT_SGA) else bytes([IAC, DONT, opt]))
+                        self.send(bytes([IAC, DO, opt]) if opt in (OPT_ECHO, OPT_SGA) else bytes([IAC, DONT, opt]))
                     elif cmd == DONT:
-                        self._send(bytes([IAC, WONT, opt]))
+                        self.send(bytes([IAC, WONT, opt]))
                     elif cmd == WONT:
-                        self._send(bytes([IAC, DONT, opt]))
+                        self.send(bytes([IAC, DONT, opt]))
                     i += 3
                     continue
                 elif cmd == SB:
@@ -82,7 +82,7 @@ class TelnetClient:
                 out.append(b)
                 i += 1
         self.inbuf = self.inbuf[i:]
-        return _clean(bytes(out))
+        return clean(bytes(out))
 
     def read_until(self, patterns, quiet=1.2, cap=20.0):
         """Read until one of the regex patterns matches the tail, or the link goes quiet, or cap seconds pass."""
@@ -94,13 +94,13 @@ class TelnetClient:
                 data = self.s.recv(4096)
                 if not data:
                     break
-                txt = self._process_iac(data)
+                txt = self.process_iac(data)
                 if txt:
                     buf.append(txt)
                     last = time.time()
                     tail = "".join(buf)[-200:]
                     if PAGER_RE.search(tail):
-                        self._send(b" ")
+                        self.send(b" ")
                     for p in patterns:
                         if p.search(tail):
                             return "".join(buf), p
@@ -112,7 +112,7 @@ class TelnetClient:
         return "".join(buf), None
 
     def sendline(self, line):
-        self._send(line.encode() + b"\r\n")
+        self.send(line.encode() + b"\r\n")
 
     def close(self):
         with contextlib.suppress(OSError):
@@ -138,7 +138,7 @@ class telnet(connection):
             }
         )
 
-    def _open_client(self):
+    def open_client(self):
         """Open a fresh socket + telnet client. Each login attempt needs its own, since the login prompt is consumed once."""
         sock = socket.create_connection((self.host, self.port), timeout=self.args.telnet_timeout)
         # short per-recv poll so read_until can detect idle (quiet) periods; the cap argument bounds the total wait
@@ -148,7 +148,7 @@ class telnet(connection):
     def create_conn_obj(self):
         """Verify telnet, grab the banner, and keep the client on self.conn for a null-session command (disconnect() cleans up)."""
         try:
-            client = self._open_client()
+            client = self.open_client()
         except OSError:
             return False
         text, _ = client.read_until([LOGIN_RE, PASS_RE, PROMPT_RE], quiet=1.5, cap=self.args.login_wait)
@@ -171,13 +171,13 @@ class telnet(connection):
         self.shell_access = False
         self.server_os_platform = "Unknown"
         try:
-            client = self._open_client()
+            client = self.open_client()
         except OSError as e:
             self.logger.fail(f"{username}:{process_secret(password)} Connection failed: {e}")
             return False
 
         try:
-            authed, tail, sent_pass = self._do_login(client, username, password)
+            authed, tail, sent_pass = self.do_login(client, username, password)
         except OSError as e:
             self.logger.debug(f"Telnet login error on {self.host}: {e}")
             client.close()
@@ -200,7 +200,7 @@ class telnet(connection):
         self.logger.success(f"{username}:{process_secret(password)} {self.mark_pwned()} {highlight(display)}")
         return True
 
-    def _do_login(self, client, username, password):
+    def do_login(self, client, username, password):
         """Drive the login prompts. Devices vary: some ask username then password, some password only, some show a press-any-key banner first, in any order. Returns (authed, tail, sent_pass); sent_pass is False when the device granted access without ever asking for a password."""
         authed = False
         sent_pass = False
