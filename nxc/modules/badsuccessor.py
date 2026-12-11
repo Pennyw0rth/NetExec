@@ -30,7 +30,6 @@ RELEVANT_OBJECT_TYPES = {
     "0feb936f-47b3-49f2-9386-1dedc2c23765": "msDS-DelegatedManagedServiceAccount",
 }
 
-EXCLUDED_SIDS_SUFFIXES = ["-512", "-519"]  # Domain Admins, Enterprise Admins
 EXCLUDED_SIDS = ["S-1-5-32-544", "S-1-5-18"]  # Builtin Administrators, Local SYSTEM
 
 ACCESS_RIGHTS = {
@@ -97,7 +96,6 @@ class NXCModule:
         self.target_account = None
         self.dmsa_name = None
         self.delete = False
-        self.valid_options = True
         self.domain_sid = None
 
     def options(self, context, module_options):
@@ -127,7 +125,7 @@ class NXCModule:
             self.dmsa_name = self.dmsa_name.rstrip("$")
         if self.delete and not (self.dmsa_name and self.target_ou):
             context.log.fail("DELETE requires both DMSA_NAME and TARGET_OU")
-            self.valid_options = False
+            return False
 
     def get_domain_sid(self):
         parsed = parse_result_attributes(self.connection.search(searchFilter="(objectClass=domain)", attributes=["objectSid"]))
@@ -154,11 +152,8 @@ class NXCModule:
         return parsed[0]["objectSid"] if parsed and "objectSid" in parsed[0] else None
 
     def is_excluded_sid(self, sid):
-        if sid in EXCLUDED_SIDS:
-            return True
-        if not self.domain_sid:
-            return False
-        return any(sid.startswith(self.domain_sid) and sid.endswith(s) for s in EXCLUDED_SIDS_SUFFIXES)
+        # Enterprise Admins (-519) live in the forest root domain
+        return sid in EXCLUDED_SIDS or sid.endswith("-519") or sid == f"{self.domain_sid}-512"
 
     @staticmethod
     def build_gmsa_sd(sid_string):
@@ -435,8 +430,8 @@ class NXCModule:
             if int(pa["padata-type"]) != constants.PreAuthenticationDataTypes.KERB_DMSA_KEY_PACKAGE.value:
                 continue
             pkg = decoder.decode(pa["padata-value"], asn1Spec=KERB_DMSA_KEY_PACKAGE())[0]
-            self.display_keys(pkg["current-keys"], "Current keys:", store=True)
-            self.display_keys(pkg["previous-keys"], "Previous keys:")
+            self.display_keys(pkg["current-keys"], "Current keys:")
+            self.display_keys(pkg["previous-keys"], "Previous keys:", store=True)
             break
         else:
             self.context.log.fail("KERB_DMSA_KEY_PACKAGE not found in response")
@@ -459,7 +454,7 @@ class NXCModule:
     def on_login(self, context, connection):
         self.context = context
         self.connection = connection
-        if not self.valid_options or not self.check_dc_2025():
+        if not self.check_dc_2025() and self.target_ou:
             return
 
         if self.delete:
