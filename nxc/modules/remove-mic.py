@@ -2,7 +2,7 @@
 #  Dirk-jan Mollema (@_dirkjan)
 #  dlive (@D1iv3)
 #
-# Refernece:
+# Reference:
 #  - https://dirkjanm.io/exploiting-CVE-2019-1040-relay-vulnerabilities-for-rce-and-domain-admin/
 #  - https://github.com/fox-it/cve-2019-1040-scanner
 #  - https://github.com/Dliv3/cve-2019-1040-scanner
@@ -40,8 +40,8 @@ class NXCModule:
             self.port = int(module_options["PORT"])
 
     def on_login(self, context, connection):
-        ntlm.computeResponseNTLMv2 = Modify_Func.mod_computeResponseNTLMv2
-        ntlm.getNTLMSSPType3 = Modify_Func.mod_getNTLMSSPType3
+        ntlm.computeResponseNTLMv2 = self.mod_computeResponseNTLMv2
+        ntlm.getNTLMSSPType3 = self.mod_getNTLMSSPType3
         try:
             connection.conn.reconnect()
         except SessionError as e:
@@ -52,11 +52,15 @@ class NXCModule:
         else:
             context.log.highlight("Potentially vulnerable to CVE-2019-1040, next step: https://dirkjanm.io/exploiting-CVE-2019-1040-relay-vulnerabilities-for-rce-and-domain-admin/")
 
+    class NoMICChallengeResponse(ntlm.NTLMAuthChallengeResponse):
+        # impacket's SMB3 login writes the MIC after getNTLMSSPType3() returns, drop it so the message goes out without one
+        def __setitem__(self, key, value):
+            if key != "MIC":
+                super().__setitem__(key, value)
 
-class Modify_Func:
     # Slightly modified version of impackets computeResponseNTLMv2
-    def mod_computeResponseNTLMv2(flags, serverChallenge, clientChallenge, serverName, domain, user, password, lmhash="", nthash="",
-                    use_ntlmv2=ntlm.USE_NTLMv2, channel_binding_value=b"", service="cifs"):
+    def mod_computeResponseNTLMv2(self, flags, serverChallenge, clientChallenge, serverName, domain, user, password, lmhash="", nthash="",
+                    use_ntlmv2=ntlm.USE_NTLMv2, channel_binding_value=b"", service="cifs", include_mic=False):
 
         responseServerVersion = b"\x01"
         hiResponseServerVersion = b"\x01"
@@ -103,7 +107,7 @@ class Modify_Func:
 
         return ntChallengeResponse, lmChallengeResponse, sessionBaseKey
 
-    def mod_getNTLMSSPType3(type1, type2, user, password, domain, lmhash="", nthash="", use_ntlmv2=ntlm.USE_NTLMv2, channel_binding_value=b""):
+    def mod_getNTLMSSPType3(self, type1, type2, user, password, domain, lmhash="", nthash="", use_ntlmv2=ntlm.USE_NTLMv2, channel_binding_value=b"", service="cifs", version=None, include_mic=False):
         # Safety check in case somebody sent password = None.. That's not allowed. Setting it to '' and hope for the best.
         if password is None:
             password = ""
@@ -133,7 +137,7 @@ class Modify_Func:
 
         # Token received and parsed. Depending on the authentication
         # method we will create a valid ChallengeResponse
-        ntlmChallengeResponse = ntlm.NTLMAuthChallengeResponse(user, password, ntlmChallenge["challenge"])
+        ntlmChallengeResponse = self.NoMICChallengeResponse(user, password, ntlmChallenge["challenge"])
 
         clientChallenge = ntlm.b("".join([random.choice(string.digits + string.ascii_letters) for _ in range(8)]))
 
@@ -162,6 +166,8 @@ class Modify_Func:
             responseFlags ^= ntlm.NTLMSSP_NEGOTIATE_SIGN
         if ntlmChallenge["flags"] & ntlm.NTLMSSP_NEGOTIATE_ALWAYS_SIGN == ntlm.NTLMSSP_NEGOTIATE_ALWAYS_SIGN:
             responseFlags ^= ntlm.NTLMSSP_NEGOTIATE_ALWAYS_SIGN
+        # impacket's NEGOTIATE now advertises a version: drop it with the MIC, both fields depend on this flag
+        responseFlags &= 0xffffffff ^ ntlm.NTLMSSP_NEGOTIATE_VERSION
 
         keyExchangeKey = ntlm.KXKEY(ntlmChallenge["flags"], sessionBaseKey, lmResponse, ntlmChallenge["challenge"], password,
                             lmhash, nthash, use_ntlmv2)

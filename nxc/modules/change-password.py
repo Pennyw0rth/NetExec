@@ -23,6 +23,7 @@ class NXCModule:
         "STATUS_PASSWORD_MUST_CHANGE",
         "STATUS_PASSWORD_EXPIRED",
         "STATUS_NOLOGON_WORKSTATION_TRUST_ACCOUNT",
+        "STATUS_USER_SESSION_DELETED",
     )
 
     def __init__(self):
