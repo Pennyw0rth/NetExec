@@ -127,12 +127,12 @@ class NXCModule:
         return rpc
 
     def samr_execute(self, dce):
-        if self.is_self_change and not self.connection.password and not self.connection.nthash:
+        if self.is_self_change and not self.connection.password and not self.connection.nthash and not self.connection.admin_privs:
             self.context.log.fail("Self-change over SAMR requires the current password (-p) or NT hash (-H).")
             return
 
         try:
-            if not self.is_self_change:
+            if not self.is_self_change or self.connection.admin_privs:
                 user_handle = self.samr_open_user(dce, self.target_username)
                 samr.hSamrSetNTInternal1(dce, user_handle, self.newpass, self.new_nthash)
                 self.context.log.success(f"Successfully reset password for '{self.target_username}'")
