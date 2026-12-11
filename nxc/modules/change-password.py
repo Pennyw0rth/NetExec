@@ -26,17 +26,6 @@ class NXCModule:
         "STATUS_USER_SESSION_DELETED",
     )
 
-    def __init__(self):
-        self.context = None
-        self.connection = None
-        self.newpass = None
-        self.newhash = None
-        self.target_user = None
-        self.target_username = None
-        self.target_domain = None
-        self.is_self_change = False
-        self.new_nthash = ""
-
     def options(self, context, module_options):
         """
         Required (one of):
@@ -88,11 +77,7 @@ class NXCModule:
 
     def db_remove_credential(self):
         db = self.context.db
-        try:
-            rows = db.get_user(self.target_domain, self.target_username) if self.connection.args.protocol == "smb" else db.get_credentials(filter_term=self.target_username)
-            db.remove_credentials([row[0] for row in rows])
-        except Exception as e:
-            self.context.log.debug(f"Could not remove credentials from DB: {e}")
+        db.remove_credentials([row[0] for row in db.get_user(self.target_domain, self.target_username)])
 
     def db_add_credential(self):
         if self.new_nthash:
@@ -201,19 +186,12 @@ class NXCModule:
             self.ldap_admin_reset(user_dn)
 
     def ldap_find_user_dn(self, username):
-        try:
-            resp = self.connection.search(
-                searchFilter=f"(sAMAccountName={username})",
-                attributes=["distinguishedName"],
-            )
-            parsed = parse_result_attributes(resp)
-            if not parsed:
-                self.context.log.fail(f"User '{username}' not found in LDAP")
-                return None
-            return parsed[0]["distinguishedName"]
-        except LDAPSessionError as e:
-            self.context.log.fail(f"LDAP search failed for '{username}': {e}")
+        response = self.connection.search(searchFilter=f"(sAMAccountName={username})", attributes=["distinguishedName"])
+        entries = parse_result_attributes(response)
+        if not entries:
+            self.context.log.fail(f"User '{username}' not found in LDAP")
             return None
+        return entries[0]["distinguishedName"]
 
     def ldap_self_change(self, dn):
         old_encoded = f'"{self.connection.password}"'.encode("utf-16-le")
