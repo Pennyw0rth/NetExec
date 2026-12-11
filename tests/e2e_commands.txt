@@ -407,3 +407,20 @@ netexec nfs TARGET_HOST -u "" -p "" --chmod 666 /NFStest/test/test.txt
 netexec psql TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD
 netexec psql TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --get-file /etc/passwd ../passwd
 netexec psql TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --put-file /tmp/local_file.txt /tmp/file.txt
+##### SNMP
+netexec snmp TARGET_HOST
+netexec snmp TARGET_HOST --community public
+netexec snmp TARGET_HOST --community public private
+netexec snmp TARGET_HOST --brute
+netexec snmp TARGET_HOST --community public --system
+netexec snmp TARGET_HOST --community public --enum
+netexec snmp TARGET_HOST --community public --interfaces --network --processes --software --users
+netexec snmp TARGET_HOST --community public --extend
+netexec snmp TARGET_HOST --community public --get 1.3.6.1.2.1.1.1.0
+netexec snmp TARGET_HOST --community public --walk 1.3.6.1.2.1.1
+netexec snmp TARGET_HOST --community public --walk 1.3.6.1.2.1 --bulk
+netexec snmp TARGET_HOST --community public --write-test
+netexec snmp TARGET_HOST --community public --set 1.3.6.1.2.1.1.6.0 s "pwned"
+netexec snmp TARGET_HOST --v3-enum admin snmp_user LOGIN_USERNAME
+netexec snmp TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --snmp-version 3 --auth-protocol SHA
+netexec snmp TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --priv-key LOGIN_PASSWORD --auth-protocol SHA --priv-protocol AES --system
