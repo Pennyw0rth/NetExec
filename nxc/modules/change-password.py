@@ -172,7 +172,7 @@ class NXCModule:
         if self.newhash:
             self.context.log.fail("Cannot set NEWNTHASH over LDAP. Use the smb protocol instead.")
             return
-        if self.is_self_change and not self.connection.password:
+        if self.is_self_change and not self.connection.password and not self.connection.admin_privs:
             self.context.log.fail("Cannot perform self password change over LDAP without plaintext (-p). Use the smb protocol instead.")
             return
 
@@ -180,7 +180,7 @@ class NXCModule:
         if user_dn is None:
             return
 
-        if self.is_self_change:
+        if self.is_self_change and not self.connection.admin_privs:
             self.ldap_self_change(user_dn)
         else:
             self.ldap_admin_reset(user_dn)
