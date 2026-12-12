@@ -180,7 +180,7 @@ class NXCModule:
         if user_dn is None:
             return
 
-        if self.is_self_change and not self.connection.admin_privs:
+        if self.is_self_change and self.connection.password:
             self.ldap_self_change(user_dn)
         else:
             self.ldap_admin_reset(user_dn)
