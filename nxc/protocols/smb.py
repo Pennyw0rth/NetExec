@@ -2,6 +2,7 @@ import ntpath
 import binascii
 import os
 import re
+import socket
 import struct
 import ipaddress
 from pathlib import Path
@@ -35,7 +36,7 @@ from impacket.dcerpc.v5.srvs import (
 )
 from impacket.dcerpc.v5.rpcrt import DCERPCException
 from impacket.dcerpc.v5.transport import DCERPCTransportFactory
-from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_GSS_NEGOTIATE
+from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHN_LEVEL_NONE
 from impacket.dcerpc.v5.epm import MSRPC_UUID_PORTMAP
 from impacket.dcerpc.v5.samr import SID_NAME_USE
 from impacket.dcerpc.v5.dtypes import MAXIMUM_ALLOWED
@@ -44,7 +45,7 @@ from impacket.krb5.kerberosv5 import SessionKeyDecryptionError, getKerberosTGT, 
 from impacket.krb5.types import KerberosException, Principal
 from impacket.krb5 import constants
 from impacket.dcerpc.v5.dtypes import NULL
-from impacket.dcerpc.v5.dcomrt import DCOMConnection
+from impacket.dcerpc.v5.dcomrt import DCOMConnection, IObjectExporter, IID_IObjectExporter
 from impacket.dcerpc.v5.dcom.wmi import CLSID_WbemLevel1Login, IID_IWbemLevel1Login, IWbemLevel1Login
 from impacket.smb3structs import (
     FILE_ADD_FILE,
@@ -194,6 +195,33 @@ class smb(connection):
 
         return None
 
+    def get_rpc_hostname(self):
+        """Return the NetBIOS name the target reports through the anonymous OXID resolver (IObjectExporter::ServerAlive2), None if the lookup fails"""
+        try:
+            transport = DCERPCTransportFactory(rf"ncacn_ip_tcp:{self.host}[135]")
+            transport.set_connect_timeout(5)
+            dce = transport.get_dce_rpc()
+            dce.connect()
+            dce.set_auth_level(RPC_C_AUTHN_LEVEL_NONE)
+            dce.bind(IID_IObjectExporter)
+            bindings = IObjectExporter(dce).ServerAlive2()
+            dce.disconnect()
+        except Exception as e:
+            self.logger.debug(f"Error retrieving the hostname of {self.host} over RPC: {e}")
+            return None
+        # The bindings list the host's name and its IP addresses
+        name = next((addr for binding in bindings if not detect_if_ip(addr := binding["aNetworkAddr"].rstrip("\x00"))), None)
+        return sanitize_dns(name, self.logger).split(".")[0].upper() if name else None
+
+    def reverse_lookup(self):
+        """Return the FQDN of the target IP from its PTR record, None if there is none"""
+        try:
+            fqdn = sanitize_dns(socket.gethostbyaddr(self.host)[0].rstrip("."), self.logger)
+        except OSError as e:
+            self.logger.debug(f"No reverse lookup for {self.host}: {e}")
+            return None
+        return fqdn if "." in fqdn else None
+
     def enum_host_info(self):
         self.local_ip = self.conn.getSMBServer().get_socket().getsockname()[0]
 
@@ -237,16 +265,21 @@ class smb(connection):
                 if self.isdc and detect_if_ip(self.host):
                     self.hostname, self.domain, self.remoteName = LDAPResolution(self.host).get_resolution()
                     self.targetDomain = self.domain
-                # If we can't authenticate with NTLM and the target is supplied as a FQDN we must parse it
-                else:
-                    # Check if the host is a valid IP address, if not we parse the FQDN in the Exception
-                    import socket
-                    socket.inet_aton(self.host)
+                elif detect_if_ip(self.host):
+                    # An IP target still reports its own NetBIOS name over RPC, unlike a reverse DNS lookup that can return a stale name
+                    if rpc_hostname := self.get_rpc_hostname():
+                        self.hostname = rpc_hostname
+                        self.remoteName = rpc_hostname if self.kerberos else self.host
+                        # The PTR name gives the domain, trusted only when its short name matches the one the host reports
+                        if (fqdn := self.reverse_lookup()) and fqdn.split(".", 1)[0].upper() == rpc_hostname:
+                            self.targetDomain = fqdn.split(".", 1)[1]
+                            self.remoteName = fqdn.upper() if self.kerberos else self.host
+                        elif fqdn:
+                            self.logger.fail(f"Ignoring the reverse lookup of {self.host}: {fqdn} does not match the name {rpc_hostname} reported by the host")
                     self.logger.debug("NTLM authentication not available! Authentication will fail without a valid hostname and domain name")
-            except OSError:
-                if self.host.count(".") >= 1:
-                    self.hostname = self.host.split(".")[0]
-                    self.targetDomain = ".".join(self.host.split(".")[1:])
+                # If we can't authenticate with NTLM and the target is supplied as a FQDN we must parse it
+                elif "." in self.host:
+                    self.hostname, self.targetDomain = self.host.split(".", 1)
             except Exception as e:
                 self.logger.debug(f"Error getting hostname from LDAP: {e}")
 
@@ -981,7 +1014,6 @@ class smb(connection):
 
     def _is_port_open(self, port, timeout=1):
         """Check if a specific port is open on the target host."""
-        import socket
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
                 sock.settimeout(timeout)
