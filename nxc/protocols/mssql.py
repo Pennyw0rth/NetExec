@@ -452,6 +452,16 @@ class mssql(connection):
                         _type = f"{key['Type']:d}"
                     return f"(ENVCHANGE({_type}): Old Value: {record['OldValue'].decode('utf-16le')}, New Value: {record['NewValue'].decode('utf-16le')})"
 
+    def get_sid(self):
+        row = self.conn.sql_query("SELECT SUSER_SID(DEFAULT_DOMAIN() + N'\\krbtgt') AS sid")
+        if self.conn.lastError:
+            self.logger.fail(f"Failed to query domain SID: {self.conn.lastError}")
+            return
+        if not row or not row[0]["sid"]:
+            self.logger.fail("Could not resolve the domain SID, host is not domain joined")
+            return
+        self.logger.highlight(f"Domain SID {SID(bytes.fromhex(row[0]['sid'])).formatCanonical().rsplit('-', 1)[0]}")
+
     def rid_brute(self, max_rid=None):
         entries = []
         if self.conn.lastError:
