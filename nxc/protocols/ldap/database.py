@@ -166,11 +166,7 @@ class database(BaseDB):
 
     def remove_credentials(self, creds_id):
         """Removes a credential ID from the database"""
-        del_hosts = []
-        for cred_id in creds_id:
-            q = delete(self.UsersTable).filter(self.UsersTable.c.id == cred_id)
-            del_hosts.append(q)
-        self.db_execute(q)
+        self.db_execute(delete(self.UsersTable).where(self.UsersTable.c.id.in_(creds_id)))
 
     def is_credential_valid(self, credential_id):
         """Check if this credential ID is valid."""
@@ -207,6 +203,13 @@ class database(BaseDB):
         )
         results = self.db_execute(q).first()
         return results.id
+
+    def get_user(self, domain, username):
+        q = select(self.UsersTable).filter(
+            func.lower(self.UsersTable.c.domain) == func.lower(domain),
+            func.lower(self.UsersTable.c.username) == func.lower(username),
+        )
+        return self.db_execute(q).all()
 
     def get_hosts(self, filter_term=None, domain=None):
         """Return hosts from the database."""
