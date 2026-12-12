@@ -195,12 +195,6 @@ class smb(connection):
 
         return None
 
-    def get_kdc_domain(self):
-        """Return the domain of the --kdcHost DC from its RootDSE, None if the lookup fails"""
-        kdc_address = self.resolver(self.kdcHost)
-        resolution = kdc_address and LDAPResolution(kdc_address["host"]).get_resolution()
-        return resolution[1] if resolution else None
-
     def enum_host_info(self):
         self.local_ip = self.conn.getSMBServer().get_socket().getsockname()[0]
 
@@ -229,7 +223,6 @@ class smb(connection):
         self.targetDomain = self.host
         self.remoteName = self.host
         # Take the names from the first source that has them. NTLM gives none when it is disabled or when the null session probe timed out.
-        # A FQDN target only guesses the realm from its suffix, so the --kdcHost DC gives it instead.
         if not self.no_ntlm and (self.conn.getServerDNSHostName() or self.conn.getServerName()):
             # Try to get hostname with getServerDNSHostName as getServerName is truncated to 15 chars
             dns_hostname = sanitize_dns(self.conn.getServerDNSHostName() or self.conn.getServerName(), self.logger).upper()
@@ -243,18 +236,15 @@ class smb(connection):
         # If we know the host is a DC we can still get the hostname over LDAP, a failed lookup falls through to the next sources
         elif self.isdc and detect_if_ip(self.host) and (resolution := LDAPResolution(self.host).get_resolution()):
             self.hostname, self.targetDomain, self.remoteName = resolution
-        else:
-            # A FQDN target (only with Kerberos, otherwise self.host is the IP) gives the hostname and the domain
-            if not detect_if_ip(self.host) and "." in self.host:
-                self.hostname, self.targetDomain = self.host.split(".", 1)
-            if self.kdcHost:
-                self.domain = self.get_kdc_domain()
+        # A FQDN target (only with Kerberos, otherwise self.host is the IP) gives the hostname and the domain
+        elif not detect_if_ip(self.host) and "." in self.host:
+            self.hostname, self.targetDomain = self.host.split(".", 1)
 
         if self.args.domain:
             self.domain = self.args.domain
         elif self.args.use_kcache:  # Fixing domain trust, just pull the auth domain out of the ticket
             self.domain = CCache.parseFile()[0]
-        elif not self.domain:
+        else:
             self.domain = self.targetDomain
 
         if self.args.local_auth:
