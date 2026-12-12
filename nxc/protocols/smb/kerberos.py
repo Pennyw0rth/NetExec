@@ -9,7 +9,7 @@ from pyasn1.type.univ import noValue
 from impacket.krb5.asn1 import AP_REQ, AS_REP, TGS_REQ, Authenticator, TGS_REP, \
     seq_set, seq_set_iter, PA_FOR_USER_ENC, Ticket as TicketAsn1, EncTGSRepPart, \
     PA_PAC_OPTIONS
-from impacket.krb5.types import Principal, KerberosTime, Ticket
+from impacket.krb5.types import Principal, KerberosTime, Ticket, KerberosException
 from impacket.krb5.kerberosv5 import sendReceive, getKerberosTGT
 from impacket.krb5.ccache import CCache
 from impacket.krb5.crypto import Key, _enctype_table, _HMACMD5
@@ -18,7 +18,28 @@ from impacket.krb5 import constants
 from nxc.logger import nxc_logger
 
 
-def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash, aesKey, kdcHost, impersonate, spn, use_cache, no_s4u2proxy=False, u2u=False):
+def load_ccache(ccache_path):
+    ccache = CCache.loadFile(ccache_path)
+    if not ccache.credentials:
+        raise KerberosException(f"No credential found in {ccache_path}")
+    return ccache
+
+
+def load_ccache_ticket(ccache_path):
+    # Only the first credential is used: the ccache is expected to hold a single ticket (produced by --generate-tgt/--generate-st)
+    ccache = load_ccache(ccache_path)
+    ticket = Ticket()
+    ticket.from_asn1(ccache.credentials[0].ticket["data"])
+    return ticket
+
+
+def get_ccache_principal(ccache_path):
+    ccache = load_ccache(ccache_path)
+    client = ccache.credentials[0]["client"].prettyPrint().decode("utf-8")
+    return client.split("@")[0]
+
+
+def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash, aesKey, kdcHost, impersonate, spn, use_cache, no_s4u2proxy=False, u2u=False, additional_ticket=None, nospn=None, target_tgt=None):
     my_tgt = None
     if use_cache:
         domain, ccache_user, tgt, _ = CCache.parseFile(domain, username)
@@ -35,6 +56,14 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
         tgt, cipher, _, session_key = getKerberosTGT(principal, password, domain, lmhash, nthash, aesKey, kdcHost)
         my_tgt = decoder.decode(tgt, asn1Spec=AS_REP())[0]
     decoded_tgt = my_tgt
+
+    if additional_ticket:
+        nxc_logger.info(f"Using additional ticket {additional_ticket} instead of S4U2Self")
+        return kerberos_s4u2proxy(domain, kdcHost, decoded_tgt, cipher, session_key, load_ccache_ticket(additional_ticket), spn)
+
+    # The U2U of a --nospn request applies to the S4U2Proxy leg only, S4U2Self stays a regular one
+    u2u_s4u2self = u2u and not nospn
+
     # Extract the ticket from the TGT
     ticket = Ticket()
     ticket.from_asn1(decoded_tgt["ticket"])
@@ -119,14 +148,14 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
     opts.append(constants.KDCOptions.renewable.value)
     opts.append(constants.KDCOptions.canonicalize.value)
 
-    if u2u:
+    if u2u_s4u2self:
         opts.append(constants.KDCOptions.renewable_ok.value)
         opts.append(constants.KDCOptions.enc_tkt_in_skey.value)
 
     req_body["kdc-options"] = constants.encodeFlags(opts)
 
     # For U2U, include the domain in the serverName
-    server_name = Principal(username, domain.upper(), type=constants.PrincipalNameType.NT_UNKNOWN.value) if u2u else Principal(username, type=constants.PrincipalNameType.NT_UNKNOWN.value)
+    server_name = Principal(username, domain.upper(), type=constants.PrincipalNameType.NT_UNKNOWN.value) if u2u_s4u2self else Principal(username, type=constants.PrincipalNameType.NT_UNKNOWN.value)
 
     seq_set(req_body, "sname", server_name.components_to_asn1)
     req_body["realm"] = str(decoded_tgt["crealm"])
@@ -137,10 +166,10 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
     req_body["nonce"] = random.getrandbits(31)
     seq_set_iter(req_body, "etype", (int(cipher.enctype), int(constants.EncryptionTypes.rc4_hmac.value)))
 
-    if u2u:
+    if u2u_s4u2self:
         seq_set_iter(req_body, "additional-tickets", (ticket.to_asn1(TicketAsn1()),))
 
-    nxc_logger.info(f"Requesting S4U2self{'+U2U' if u2u else ''}")
+    nxc_logger.info(f"Requesting S4U2self{'+U2U' if u2u_s4u2self else ''}")
     message = encoder.encode(tgs_req)
 
     r = sendReceive(message, domain, kdcHost)
@@ -168,16 +197,14 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
         tgs_formated["sessionKey"] = new_session_key
         return tgs_formated, session_key
 
-    ################################################################################
-    # Up until here was all the S4USelf stuff. Now let's start with S4U2Proxy
-    # So here I have a ST for me.. I now want a ST for another service
-    # Extract the ticket from the TGT
+    evidence_ticket = Ticket()
+    evidence_ticket.from_asn1(tgs["ticket"])
+    return kerberos_s4u2proxy(domain, kdcHost, decoded_tgt, cipher, session_key, evidence_ticket, spn, nospn, target_tgt)
+
+
+def kerberos_s4u2proxy(domain, kdcHost, decoded_tgt, cipher, session_key, evidence_ticket, spn, nospn=None, target_tgt=None):
     ticket_tgt = Ticket()
     ticket_tgt.from_asn1(decoded_tgt["ticket"])
-
-    # Get the service ticket
-    ticket = Ticket()
-    ticket.from_asn1(tgs["ticket"])
 
     ap_req = AP_REQ()
     ap_req["pvno"] = 5
@@ -239,14 +266,19 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
     opts.append(constants.KDCOptions.canonicalize.value)
     opts.append(constants.KDCOptions.forwardable.value)
     opts.append(constants.KDCOptions.renewable.value)
+    if nospn:
+        opts.append(constants.KDCOptions.enc_tkt_in_skey.value)
 
     req_body["kdc-options"] = constants.encodeFlags(opts)
-    service2 = Principal(spn, type=constants.PrincipalNameType.NT_SRV_INST.value)
+    service2 = Principal(nospn, type=constants.PrincipalNameType.NT_UNKNOWN.value) if nospn else Principal(spn, type=constants.PrincipalNameType.NT_SRV_INST.value)
     seq_set(req_body, "sname", service2.components_to_asn1)
     req_body["realm"] = domain
 
-    my_ticket = ticket.to_asn1(TicketAsn1())
-    seq_set_iter(req_body, "additional-tickets", (my_ticket,))
+    additional_tickets = [evidence_ticket.to_asn1(TicketAsn1())]
+    if nospn:
+        # U2U: the KDC encrypts the ST with the session key of the first additional ticket, so the target TGT goes before the evidence
+        additional_tickets.insert(0, load_ccache_ticket(target_tgt).to_asn1(TicketAsn1()))
+    seq_set_iter(req_body, "additional-tickets", additional_tickets)
 
     now = datetime.datetime.utcnow() + datetime.timedelta(days=1)
 
@@ -262,7 +294,7 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
                  )
     message = encoder.encode(tgs_req)
 
-    nxc_logger.info("Requesting S4U2Proxy")
+    nxc_logger.info(f"Requesting S4U2Proxy{'+U2U' if nospn else ''}")
     r = sendReceive(message, domain, kdcHost)
 
     tgs = decoder.decode(r, asn1Spec=TGS_REP())[0]
@@ -286,12 +318,6 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
     tgs_formated["cipher"] = cipher
     tgs_formated["sessionKey"] = new_session_key
     return tgs_formated, session_key
-
-
-def get_realm_from_ticket(ticket):
-    tgs_rep = ticket["KDC_REP"]
-    decoded_tgsrep = decoder.decode(tgs_rep, asn1Spec=TGS_REP())[0]
-    return decoded_tgsrep["ticket"]["realm"]
 
 
 def kerberos_altservice(tgs, new_spn):

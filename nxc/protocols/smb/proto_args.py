@@ -1,4 +1,4 @@
-from argparse import BooleanOptionalAction, _StoreTrueAction
+from argparse import BooleanOptionalAction, _StoreAction, _StoreTrueAction
 from nxc.helpers.args import DisplayDefaultsNotNone, DefaultTrackingAction, get_conditional_action
 
 
@@ -8,9 +8,13 @@ def proto_args(parser, parents):
 
     delegate_arg = smb_parser.add_argument("--delegate", action="store", help="Impersonate user with S4U2Self + S4U2Proxy")
     smb_parser.add_argument("--spn", action="store", help="SPN to use for the Service Ticket. With --delegate it's the SPN used for S4U2Proxy (defaults to cifs/<target>).", type=str)
-    smb_parser.add_argument("--generate-st", type=str, dest="generate_st", help="Store a Service Ticket in the specified file. Use with --delegate to save the S4U ST, or without --delegate (together with --spn) to request a regular ST for the given SPN")
-    self_delegate_arg = smb_parser.add_argument("--self", dest="no_s4u2proxy", action=get_conditional_action(_StoreTrueAction), make_required=[], help="Only do S4U2Self, no S4U2Proxy (use with delegate)")
-    u2u_arg = smb_parser.add_argument("--u2u", action=get_conditional_action(_StoreTrueAction), make_required=[], help="Use User-to-User (U2U) authentication with S4U2Self")
+    generate_st_arg = smb_parser.add_argument("--generate-st", type=str, dest="generate_st", help="Store a Service Ticket in the specified file. Use with --delegate to save the S4U ST, or without --delegate (together with --spn) to request a regular ST for the given SPN")
+    s4u_mode_group = smb_parser.add_mutually_exclusive_group()
+    self_delegate_arg = s4u_mode_group.add_argument("--self", dest="no_s4u2proxy", action=get_conditional_action(_StoreTrueAction), make_required=[], help="Only do S4U2Self, no S4U2Proxy (use with delegate)")
+    u2u_arg = smb_parser.add_argument("--u2u", action=get_conditional_action(_StoreTrueAction), make_required=[], help="Use User-to-User (U2U) authentication with S4U2Self, or with S4U2Proxy when combined with --nospn (cannot be combined with --additional-ticket)")
+    additional_ticket_arg = s4u_mode_group.add_argument("--additional-ticket", metavar="CCACHE", action=get_conditional_action(_StoreAction), make_required=[], help="Forwardable Service Ticket (single-ticket ccache) used as S4U2Proxy evidence instead of S4U2Self; the impersonated identity is the ticket's client, not --delegate (RBCD + KCD Kerberos only)")
+    nospn_arg = s4u_mode_group.add_argument("--nospn", metavar="USERNAME", action=get_conditional_action(_StoreAction), make_required=[], help="SPN-less target user for U2U S4U2Proxy (use with --delegate, --u2u and --tgt). Requires --generate-st: the resulting ST is only saved, no SMB login is attempted")
+    tgt_arg = smb_parser.add_argument("--tgt", metavar="CCACHE", action=get_conditional_action(_StoreAction), make_required=[], help="TGT of the --nospn user (single-ticket ccache), its session key encrypts the U2U Service Ticket")
     smb_parser.add_argument("--unpac", action="store_true", help="UnPAC the hash: recover the NT hash from the PAC of the PKINIT TGT (requires a certificate)")
 
     dgroup = smb_parser.add_mutually_exclusive_group()
@@ -30,6 +34,9 @@ def proto_args(parser, parents):
     smb_parser.add_argument("--generate-tgt", type=str, help="Generate a tgt ticket")
     self_delegate_arg.make_required = [delegate_arg]
     u2u_arg.make_required = [delegate_arg]
+    additional_ticket_arg.make_required = [delegate_arg]
+    nospn_arg.make_required = [delegate_arg, u2u_arg, tgt_arg, generate_st_arg]
+    tgt_arg.make_required = [nospn_arg]
 
     cred_gathering_group = smb_parser.add_argument_group("Credential Gathering")
     cred_gathering_group.add_argument("--sam", choices={"regdump", "secdump"}, nargs="?", const="regdump", help="dump SAM hashes from target systems")
