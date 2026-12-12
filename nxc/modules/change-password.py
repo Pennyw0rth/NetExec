@@ -132,7 +132,7 @@ class NXCModule:
             return
 
         try:
-            if not self.is_self_change or self.connection.admin_privs:
+            if not self.is_self_change or not (self.connection.password or self.connection.nthash):
                 user_handle = self.samr_open_user(dce, self.target_username)
                 samr.hSamrSetNTInternal1(dce, user_handle, self.newpass, self.new_nthash)
                 self.context.log.success(f"Successfully reset password for '{self.target_username}'")
