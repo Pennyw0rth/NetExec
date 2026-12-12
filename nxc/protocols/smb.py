@@ -27,7 +27,7 @@ from impacket.examples.regsecrets import (
     LSASecrets as RegSecretsLSASecrets
 )
 from impacket.nmb import NetBIOSError, NetBIOSTimeout
-from impacket.dcerpc.v5 import lsat, lsad, scmr, rrp, srvs, wkst
+from impacket.dcerpc.v5 import lsat, lsad, scmr, rrp, srvs, wkst, nrpc
 from impacket.dcerpc.v5.srvs import (
     STYPE_DISKTREE, STYPE_PRINTQ, STYPE_DEVICE, STYPE_IPC,
     STYPE_CLUSTER_FS, STYPE_CLUSTER_SOFS, STYPE_CLUSTER_DFS,
@@ -68,6 +68,7 @@ from nxc.config import process_secret, host_info_colors, check_guest_account, di
 from nxc.connection import connection, sem, requires_admin
 from nxc.helpers.rpc import dcom_FirewallChecker
 from nxc.helpers.misc import gen_random_string, validate_ntlm
+from nxc.helpers.trusts import TRUST_DIRECTION, TRUST_TYPE, format_trust_attributes
 from nxc.helpers.klist import Klist
 from nxc.logger import NXCAdapter
 from nxc.paths import NXC_PATH
@@ -94,6 +95,7 @@ from dploot.lib.network.smb import SMBTarget as Target
 from time import time, ctime, sleep
 from traceback import format_exc
 from termcolor import colored
+from dns import resolver
 import contextlib
 
 smb_share_name = gen_random_string(5).upper()
@@ -1982,6 +1984,64 @@ class smb(connection):
                         self.logger.highlight(f"{user_info[0]}\\{user_info[1]:<25} logon_server: {user_info[2]}")
         except Exception as e:
             self.logger.fail(f"Error enumerating logged on users: {e}")
+
+    def dc_list(self):
+        # bypass host resolver configuration, the target DC is queried as DNS server unless --dns-server is set
+        dns_server = self.resolver(self.args.dns_server or self.host)
+        if not dns_server:
+            self.logger.fail(f"Could not resolve DNS server {self.args.dns_server or self.host}")
+            return
+        resolv = resolver.Resolver(configure=False)
+        resolv.nameservers = [dns_server["host"]]
+        resolv.lifetime = self.args.dns_timeout
+
+        def resolve_and_display(fqdn):
+            try:
+                ips = ", ".join(rdata.to_text() for rdata in resolv.resolve(fqdn, "A", tcp=self.args.dns_tcp))
+                self.logger.highlight(f"{fqdn} = {colored(ips, host_info_colors[0])}")
+            except Exception as e:
+                self.logger.highlight(fqdn)
+                self.logger.debug(f"Could not resolve {fqdn}: {e}")
+
+        # DsrEnumerateDomainTrusts returns the current domain (DS_DOMAIN_PRIMARY) and its trusts, and is allowed to null sessions
+        self.logger.info("Enumerating domains via NRPC...")
+        try:
+            with NXCRPCConnection(self) as rpc:
+                dce = rpc.connect(r"\netlogon", nrpc.MSRPC_UUID_NRPC)
+                request = nrpc.DsrEnumerateDomainTrusts()
+                request["ServerName"] = "\x00"
+                request["Flags"] = 0x3F  # all DS_DOMAIN_* flags (MS-NRPC DS_DOMAIN_TRUSTSW)
+                domains = dce.request(request)["Domains"]["Domains"]
+        except Exception as e:
+            self.logger.fail(f"Error enumerating domains via NRPC: {e}")
+            return
+
+        # Current domain (DS_DOMAIN_PRIMARY, 0x8) first, then its trusts
+        for domain in sorted(domains, key=lambda d: not d["Flags"] & 0x8):
+            # NRPC strings are NUL-terminated
+            domain_name = sanitize_dns(domain["DnsDomainName"].rstrip("\x00"), self.logger)
+            if not domain["Flags"] & 0x8:
+                # DS_DOMAIN_DIRECT_INBOUND (0x20) / DS_DOMAIN_DIRECT_OUTBOUND (0x2) map to trustDirection 1 / 2, indirect forest domains have neither
+                direction = bool(domain["Flags"] & 0x20) | bool(domain["Flags"] & 0x2) << 1
+                if not direction:
+                    continue
+                direction_text = TRUST_DIRECTION[direction]
+                trust_type_text = TRUST_TYPE.get(domain["TrustType"], "Unknown")
+                trust_attributes_text = format_trust_attributes(domain["TrustAttributes"])
+                flat_name = sanitize_dns(domain["NetbiosDomainName"].rstrip("\x00"), self.logger)
+                self.logger.info(f"Processing trusted domain: {domain_name} ({flat_name})")
+                self.logger.info(f"Trust type: {trust_type_text}, Direction: {direction_text}, Trust Attributes: {trust_attributes_text}")
+                # Only Active Directory trusts register _msdcs SRV records to locate their DCs
+                if domain["TrustType"] != 2:
+                    self.logger.display(f"Skipping non-Active Directory trust '{domain_name}' with type: {trust_type_text} and direction: {direction_text}")
+                    continue
+                # One header per trust, then one line per DC, shown even if the SRV lookup fails
+                self.logger.success(f"{domain_name} -> {direction_text} -> {trust_attributes_text}")
+            try:
+                for srv in resolv.resolve(f"_ldap._tcp.dc._msdcs.{domain_name}", "SRV", tcp=self.args.dns_tcp):
+                    resolve_and_display(sanitize_dns(str(srv.target).rstrip("."), self.logger))
+            except Exception as e:
+                self.logger.fail(f"Failed to resolve DCs for {domain_name} via DNS: {e}")
 
     def pass_pol(self):
         return PassPolDump(self).dump()
