@@ -3,6 +3,7 @@ import struct
 import tempfile
 import time
 from io import BytesIO
+from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from impacket.smbconnection import SessionError
@@ -141,9 +142,7 @@ class NLSDump:
     def cleanup_local(self):
         for path in self.local_hive_paths:
             try:
-                os.remove(path)
-            except FileNotFoundError:
-                pass
+                Path(path).unlink(missing_ok=True)
             except OSError as e:
                 self.logger.debug(f"Could not delete local hive {path}: {e}")
         self.local_hive_paths = []
