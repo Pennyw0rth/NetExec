@@ -41,7 +41,8 @@
 
 - Assume databases are newly created at runtime; do not add migrations or compatibility fallbacks for existing database schemas.
 - To verify that a module works, run the module's actual NetExec command instead of pytest or compilation checks.
-- Record every module-verification command in `tests/e2e_commands.txt` using the file's placeholders (`TARGET_HOST`, `LOGIN_USERNAME`, `LOGIN_PASSWORD`, `KERBEROS`), never real targets or credentials.
+- Keep only the commands needed to exercise a module's main operations in `tests/e2e_commands.txt`. Use valid inputs and protocol defaults. Omit edge cases and diagnostic runs.
+- Use the file's placeholders (`TARGET_HOST`, `LOGIN_USERNAME`, `LOGIN_PASSWORD`, `KERBEROS`) for connection details. Never include real targets or credentials.
 - Do not run compilation checks.
 - Run Ruff after completing a coding session.
 
