@@ -1,9 +1,7 @@
 from contextlib import suppress
 
 from impacket.dcerpc.v5 import samr
-from impacket.ldap.ldap import LDAPSessionError, MODIFY_REPLACE
-from ldap3.utils.conv import escape_filter_chars
-from ldap3.utils.dn import escape_rdn
+from impacket.ldap.ldap import LDAPSessionError, MODIFY_REPLACE, escape_filter_chars
 
 from nxc.helpers.misc import CATEGORY
 from nxc.helpers.rpc import NXCRPCConnection
@@ -123,15 +121,14 @@ class NXCModule:
     def ldap_user(self, context, connection):
         ldap = connection.ldap_connection
         if self.delete:
-            name = escape_filter_chars(self.user_name)
-            user_filter = f"(&(objectCategory=person)(objectClass=user)(sAMAccountName={name}))"
+            user_filter = f"(&(objectCategory=person)(objectClass=user)(sAMAccountName={escape_filter_chars(self.user_name)}))"
             entries = parse_result_attributes(connection.search(user_filter, ["distinguishedName"], baseDN=connection.baseDN))
             if len(entries) != 1:
                 context.log.fail(f"Expected one LDAP user named '{self.user_name}', found {len(entries)}")
                 return None
             dn = entries[0]["distinguishedName"]
         else:
-            dn = f"CN={escape_rdn(self.user_name)},CN=Users,{connection.baseDN}"
+            dn = f"CN={self.user_name},CN=Users,{connection.baseDN}"
 
         created = False
         try:
