@@ -302,8 +302,7 @@ class DPAPITriage:
             self.connection.logger.debug(f"Error while looting vaults: {e}")
 
     def triage_firefox(self):
-        def firefox_callback(secret):
-            tag = "FIREFOX"
+        def firefox_callback(secret, tag="FIREFOX"):
             if isinstance(secret, FirefoxData):
                 url = secret.url + " -" if secret.url != "" else "-"
                 line = f"[{secret.winuser}][{tag}] {url} {secret.username}:{secret.password}"
