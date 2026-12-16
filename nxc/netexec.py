@@ -112,6 +112,14 @@ def main():
         nxc_logger.fail("--unpac requires a certificate: --pfx-cert, --pfx-base64, or --pem-cert with --pem-key")
         exit(1)
 
+    if hasattr(args, "userntds") and args.userntds:
+        if args.protocol != "smb" or args.ntds != "drsuapi":
+            nxc_logger.fail("--user requires the SMB protocol with --ntds drsuapi")
+            exit(1)
+        if args.just_trust_keys:
+            nxc_logger.fail("--user cannot be combined with --just-trust-keys")
+            exit(1)
+
     if args.use_kcache and not os.environ.get("KRB5CCNAME"):
         nxc_logger.error("KRB5CCNAME environment variable is not set")
         exit(1)

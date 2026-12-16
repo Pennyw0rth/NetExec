@@ -42,7 +42,7 @@ def proto_args(parser, parents):
     enabled_arg = exclusive.add_argument("--enabled", action=get_conditional_action(_StoreTrueAction), make_required=[], help="Only dump enabled targets from DC (NTDS.dit)")
     kerb_keys_arg.make_required = [ntds_arg]
     enabled_arg.make_required = [ntds_arg]
-    cred_gathering_group.add_argument("--user", dest="userntds", type=str, help="Dump selected user from DC (NTDS.dit)")
+    cred_gathering_group.add_argument("--user", dest="userntds", nargs="+", action="extend", default=[], metavar="USER", help="Dump selected users from DC (NTDS.dit); accepts usernames or files containing one username per line (requires --ntds drsuapi; multi-user mode requires bare sAMAccountName values)")
     trust_keys_arg = cred_gathering_group.add_argument("--trust-keys", action=get_conditional_action(_StoreTrueAction), make_required=[], default=True, help="Dump Trusted Domain Object (TDO) secrets and derive inter-realm Kerberos/RC4 keys (NTDS.dit)")
     just_trust_keys_arg = cred_gathering_group.add_argument("--just-trust-keys", action=get_conditional_action(_StoreTrueAction), make_required=[], help="Like --trust-keys but dump ONLY the trust keys, skipping every account secret (NTDS.dit)")
     trust_keys_arg.make_required = [ntds_arg]
