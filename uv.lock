@@ -861,8 +861,8 @@ wheels = [
 
 [[package]]
 name = "impacket"
-version = "0.14.0.dev0+20261201.170704.631eb8e5"
-source = { git = "https://github.com/fortra/impacket#631eb8e5100817b8ca6e0be08007e09355e25769" }
+version = "0.14.0.dev0+20261216.22850.c2ba6783"
+source = { git = "https://github.com/fortra/impacket#c2ba67836323dc2f6ef95665969c413f2d8da182" }
 dependencies = [
     { name = "charset-normalizer" },
     { name = "flask" },
