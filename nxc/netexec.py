@@ -168,8 +168,8 @@ def main():
         modules = loader.list_modules(None if args.list_modules is not None else args.module)
 
     if args.list_modules is not None:
-        low_privilege_modules = {m: props for m, props in modules.items() if args.protocol in props["supported_protocols"] and not props["requires_admin"]}
-        high_privilege_modules = {m: props for m, props in modules.items() if args.protocol in props["supported_protocols"] and props["requires_admin"]}
+        low_privilege_modules = {m: props for m, props in modules.items() if args.protocol in props["supported_protocols"] and props["low_priv"]}
+        high_privilege_modules = {m: props for m, props in modules.items() if args.protocol in props["supported_protocols"] and props["high_priv"]}
 
         # List low privilege modules
         nxc_logger.highlight("LOW PRIVILEGE MODULES")
