@@ -391,6 +391,15 @@ netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --sudo-check --sudo-
 netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --sudo-check --sudo-check-method mkfifo --get-output-tries 10
 netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --put-file TEST_NORMAL_FILE /tmp/test_file.txt --put-file TEST_NORMAL_FILE /tmp/test_file2.txt
 netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --get-file /tmp/test_file.txt /tmp/test_file.txt --get-file /tmp/test_file.txt /tmp/test_file2.txt
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M ssh-private-keys
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M ssh-trust-recon
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M ssh-trust-recon -o SHOW_ENTRIES=true
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M linux-ad-join
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M cloud-cli-credentials
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M shell-history-creds
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M sudoers-recon
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M kube-config
+netexec ssh TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD -M docker-recon
 ##### FTP- Default test passwords and random key; switch these out if you want correct authentication
 netexec ftp TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD
 netexec ftp TARGET_HOST -u LOGIN_USERNAME -p LOGIN_PASSWORD --ls
