@@ -1,9 +1,12 @@
+from time import sleep
+
 from impacket.dcerpc.v5 import rrp
 from impacket.dcerpc.v5.rpcrt import DCERPCException
+from impacket.nmb import NetBIOSError
 from impacket.smbconnection import SessionError
 from nxc.helpers.misc import CATEGORY
 from nxc.helpers.rpc import NXCRPCConnection
-from impacket.nmb import NetBIOSError
+from nxc.helpers.smb import get_smb_connection
 
 
 class NXCModule:
@@ -12,8 +15,8 @@ class NXCModule:
     Additional authors: azoxlpf, Defte, YOLOP0wn, pol4ir, NeffIsBack
     """
     name = "enum_cve"
-    description = "Enumerate common (useful) CVEs by querying the registry for the OS version and UBR."
-    supported_protocols = ["smb"]
+    description = "Enumerate common (useful) CVEs by querying the registry for the OS version and UBR (LDAP logins use SMB to the same host for registry access)."
+    supported_protocols = ["smb", "ldap"]
     category = CATEGORY.ENUMERATION
 
     def options(self, context, module_options):
@@ -49,12 +52,26 @@ class NXCModule:
             return None  # Unknown product
         return ubr < min_patched_ubr
 
+    def registry_connection(self, context, connection):
+        if connection.args.protocol == "smb":
+            return connection
+        if connection.args.protocol != "ldap":
+            context.log.fail(f"enum_cve does not support protocol '{connection.args.protocol}'")
+            return None
+        smb = get_smb_connection(context, connection)
+        if smb is None:
+            return None
+        return self.LdapRegistryBridge(context, connection, smb)
+
     def on_login(self, context, connection):
-        connection.trigger_winreg()
+        reg_connection = self.registry_connection(context, connection)
+        if reg_connection is None:
+            return
+        reg_connection.trigger_winreg()
 
         try:
             # Connect to RemoteRegistry to read UBR from registry
-            dce = NXCRPCConnection(connection).connect(r"\winreg", rrp.MSRPC_UUID_RRP)
+            dce = NXCRPCConnection(reg_connection).connect(r"\winreg", rrp.MSRPC_UUID_RRP)
             # Reading UBR from registry
             hRootKey = rrp.hOpenLocalMachine(dce)["phKey"]
             hKey = rrp.hBaseRegOpenKey(dce, hRootKey, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")["phkResult"]
@@ -64,7 +81,7 @@ class NXCModule:
                 context.log.info("Could not determine OS version from registry")
                 return
             else:
-                context.log.debug(f"OS version from registry: {connection.server_os_major}.{connection.server_os_minor}.{connection.server_os_build}.{ubr}")
+                context.log.debug(f"OS version from registry: {reg_connection.server_os_major}.{reg_connection.server_os_minor}.{reg_connection.server_os_build}.{ubr}")
         except DCERPCException as e:
             context.log.fail(f"DCERPC error: {e}")
             return
@@ -79,15 +96,15 @@ class NXCModule:
             return
 
         # Check each CVE
-        os_version = f"{connection.server_os_major}.{connection.server_os_minor}.{connection.server_os_build}"
-        os_key = (connection.server_os_major, connection.server_os_minor, connection.server_os_build)
+        os_version = f"{reg_connection.server_os_major}.{reg_connection.server_os_minor}.{reg_connection.server_os_build}"
+        os_key = (reg_connection.server_os_major, reg_connection.server_os_minor, reg_connection.server_os_build)
         if not any(os_key in entry["patches"] for entry in self.CVE_PATCHES.values()):
             context.log.info(f"Build {os_version} is not listed in any check, cannot determine vulnerability status")
             return
 
         for cve in self.CVE_PATCHES:
             if self.cve == "all" or self.cve.lower() == cve.lower():
-                if self.CVE_PATCHES[cve].get("dc_only") and not connection.is_host_dc():
+                if self.CVE_PATCHES[cve].get("dc_only") and not reg_connection.is_host_dc():
                     context.log.info(f"Skipping {self.CVE_PATCHES[cve]['alias']} - only applicable to Domain Controllers")
                     continue
                 vulnerable = self.is_vulnerable(os_key, ubr, self.CVE_PATCHES[cve]["patches"])
@@ -95,7 +112,7 @@ class NXCModule:
                     context.log.info(f"Cannot check {self.CVE_PATCHES[cve]['alias']}: no patched UBR known for build {os_version}")
                     continue
                 if vulnerable:
-                    if connection.signing and "signing_message" in self.CVE_PATCHES[cve]:  # Special conditional message for some CVEs
+                    if reg_connection.signing and "signing_message" in self.CVE_PATCHES[cve]:  # Special conditional message for some CVEs
                         context.log.highlight(f"{cve.upper()} - {self.CVE_PATCHES[cve]['alias']} - {self.CVE_PATCHES[cve]['signing_message']}")
                     else:
                         context.log.highlight(f"{cve.upper()} - {self.CVE_PATCHES[cve]['alias']} - {self.CVE_PATCHES[cve]['message']}")
@@ -103,6 +120,63 @@ class NXCModule:
                         context.log.highlight(f"Exploitation details: {self.CVE_PATCHES[cve]['exploitation']}")
                 else:
                     context.log.info(f"Not vulnerable to {self.CVE_PATCHES[cve]['alias']} (UBR {ubr} >= {self.CVE_PATCHES[cve]['patches'][os_key]})")
+
+    class LdapRegistryBridge:
+        """SMB session and fields expected by enum_cve when the login protocol is LDAP."""
+
+        def __init__(self, context, ldap_connection, smb_connection):
+            self.host = ldap_connection.host
+            self.remoteName = ldap_connection.remoteName
+            self.port = 445
+            self.username = ldap_connection.username
+            self.password = ldap_connection.password
+            self.domain = ldap_connection.domain
+            self.lmhash = ldap_connection.lmhash
+            self.nthash = ldap_connection.nthash
+            self.aesKey = ldap_connection.aesKey
+            self.kerberos = ldap_connection.kerberos
+            self.kdcHost = ldap_connection.kdcHost
+            self.conn = smb_connection
+            self.server_os_major = smb_connection.getServerOSMajor()
+            self.server_os_minor = smb_connection.getServerOSMinor()
+            self.server_os_build = smb_connection.getServerOSBuild()
+            self.signing = smb_connection.isSigningRequired()
+            self.isdc = None
+            self.context = context
+
+        def trigger_winreg(self):
+            try:
+                tid = self.conn.connectTree("IPC$")
+                try:
+                    self.conn.openFile(tid, r"\winreg", 0x12019F, creationOption=0x40, fileAttributes=0x80)
+                except SessionError as e:
+                    if "STATUS_PIPE_NOT_AVAILABLE" not in str(e):
+                        raise
+                    self.context.log.debug(f"Received expected error while triggering winreg: {e}")
+                sleep(1)
+                return True
+            except (SessionError, BrokenPipeError, ConnectionResetError, NetBIOSError, OSError) as e:
+                self.context.log.debug(f"Received unexpected error while triggering winreg: {e}")
+                return False
+
+        def is_host_dc(self, aggressive_check=False):
+            if self.isdc is not None:
+                return self.isdc
+            try:
+                tid = self.conn.connectTree("SYSVOL")
+                self.conn.disconnectTree(tid)
+                self.isdc = True
+            except SessionError as e:
+                if "STATUS_ACCESS_DENIED" in str(e):
+                    self.isdc = True
+                elif "STATUS_BAD_NETWORK_NAME" in str(e):
+                    self.isdc = False
+                else:
+                    self.isdc = False
+            except Exception as e:
+                self.context.log.debug(f"SMB DC check unavailable: {e}")
+                self.isdc = False
+            return self.isdc
 
     # patches: key = (major, minor, build), value = minimum patched UBR
     CVE_PATCHES = {
