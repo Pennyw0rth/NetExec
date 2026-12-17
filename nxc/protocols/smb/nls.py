@@ -133,16 +133,16 @@ class NLSDump:
             try:
                 self.connection.conn.deleteFile(self.share, remote_path)
             except (OSError, SessionError) as e:
-                self.logger.debug(f"Could not delete {remote_path}: {e}")
+                self.logger.fail(f"Could not delete {remote_path}: {e}")
         try:
             self.connection.conn.deleteDirectory(self.share, self.remote_share_dir)
         except (OSError, SessionError) as e:
-            self.logger.debug(f"Could not delete directory {self.remote_share_dir}: {e}")
+            self.logger.fail(f"Could not delete directory {self.remote_share_dir}: {e}")
 
     def cleanup_local(self):
         for path in self.local_hive_paths:
             try:
                 Path(path).unlink(missing_ok=True)
             except OSError as e:
-                self.logger.debug(f"Could not delete local hive {path}: {e}")
+                self.logger.fail(f"Could not delete local hive {path}: {e}")
         self.local_hive_paths = []
