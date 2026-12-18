@@ -19,6 +19,7 @@
 - Keep implementations as short and concise as practical. Prefer direct control flow and shared error handling over wrappers, redundant branches, or defensive boilerplate.
 - Avoid stub variables that merely hold a value for one immediate use. Pass data directly unless a local name improves clarity, prevents repeated work, or represents meaningful state.
 - Do not use `.warning()` logging. Use `.fail()` when logic or an operation fails.
+- When logging an error message, place it after a colon and a space without surrounding brackets or parentheses.
 - If unsure about anything, ask for clarification before proceeding.
 
 # NetExec protocol structure
