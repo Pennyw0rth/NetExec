@@ -10,7 +10,7 @@ from nxc.parsers.ldap_results import parse_result_attributes
 
 class NXCModule:
     """
-    Manage Active Directory users over the network as an administrator via SMB or LDAP.
+    Manage Active Directory users over the network via SMB or LDAP.
     SMB manages local users on member servers. LDAP creates users in CN=Users.
     Use DELETE=True with either protocol to remove the named user.
 
@@ -61,14 +61,7 @@ class NXCModule:
             else:
                 context.db.add_credential("plaintext", domain, self.user_name, self.user_password)
         except Exception as e:
-            context.log.fail(f"User {action}, but the credential database update failed ({e})")
-
-    def report_failure(self, context, e, created):
-        if created:
-            context.log.fail(f"User '{self.user_name}' was created but remains disabled and needs cleanup ({e})")
-        else:
-            action = "delete" if self.delete else "add"
-            context.log.fail(f"Failed to {action} user '{self.user_name}' ({e})")
+            context.log.fail(f"User {action}, but the credential database update failed: {e}")
 
     def samr_user(self, context, connection):
         server_handle = domain_handle = user_handle = None
@@ -106,7 +99,10 @@ class NXCModule:
                         info["Control"]["UserAccountControl"] &= ~samr.USER_ACCOUNT_DISABLED
                         samr.hSamrSetInformationUser2(dce, user_handle, info)
             except Exception as e:
-                self.report_failure(context, e, created=not self.delete and user_handle is not None)
+                if not self.delete and user_handle is not None:
+                    context.log.fail(f"User '{self.user_name}' was created but remains disabled and needs cleanup: {e}")
+                else:
+                    context.log.fail(f"Failed to {'delete' if self.delete else 'add'} user '{self.user_name}': {e}")
                 return None
             finally:
                 for handle in (user_handle, domain_handle, server_handle):
@@ -145,6 +141,9 @@ class NXCModule:
                     "pwdLastSet": [(MODIFY_REPLACE, -1)],
                 })
         except LDAPSessionError as e:
-            self.report_failure(context, e, created)
+            if created:
+                context.log.fail(f"User '{self.user_name}' was created but remains disabled and needs cleanup: {e}")
+            else:
+                context.log.fail(f"Failed to {'delete' if self.delete else 'add'} user '{self.user_name}': {e}")
             return None
         return connection.targetDomain, "domain"
