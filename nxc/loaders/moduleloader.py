@@ -147,7 +147,7 @@ class ModuleLoader:
                     category=CATEGORY[values["category"].attr],
                 )
                 # No "options" key on purpose: only -M --options reads it, and -M goes through get_module_info()
-                return {module.name: {"path": module_path, "description": module.description, "supported_protocols": module.supported_protocols, "category": module.category, "low_priv": hasattr(module, "on_login"), "high_priv": hasattr(module, "on_admin_login")}}
+                return {module.name: {"path": module_path, "description": module.description, "supported_protocols": module.supported_protocols, "category": module.category, "low_priv": hasattr(module, "on_login"), "high_priv": hasattr(module, "on_admin_login")}} if self.module_is_sane(module, module_path) else {}
         except Exception as e:
             self.logger.debug(f"Could not read {module_path} statically: {e}")
         return self.get_module_info(module_path)
