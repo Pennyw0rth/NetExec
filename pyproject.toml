@@ -37,6 +37,7 @@ dependencies = [
     "pylnk3>=0.4.3",
     "pypsrp>=0.8.1",
     "pypykatz>=0.6.8",
+    "pysnmp>=7.1.0,<8",
     "python-libnmap>=0.7.3",
     "requests>=2.27.1",
     "rich>=13.3.5",
