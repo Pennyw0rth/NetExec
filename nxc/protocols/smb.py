@@ -72,7 +72,7 @@ from nxc.helpers.misc import gen_random_string, validate_ntlm
 from nxc.helpers.klist import Klist
 from nxc.logger import NXCAdapter
 from nxc.paths import NXC_PATH
-from nxc.protocols.smb.kerberos import kerberos_login_with_S4U, kerberos_altservice, get_realm_from_ticket
+from nxc.protocols.smb.kerberos import kerberos_login_with_S4U, kerberos_altservice, get_ccache_principal
 from nxc.protocols.smb.wmiexec import WMIEXEC
 from nxc.protocols.smb.atexec import TSCH_EXEC
 from nxc.protocols.smb.smbexec import SMBEXEC
@@ -381,6 +381,7 @@ class smb(connection):
         try:
             self.password = password
             self.username = username
+            spn_targets_other_host = False
             # This checks to see if we didn't provide the LM Hash
             if ntlm_hash.find(":") != -1:
                 lmhash, nthash = ntlm_hash.split(":")
@@ -401,19 +402,37 @@ class smb(connection):
 
             tgs = None
             if self.args.delegate:
+                if self.args.spn and self.args.nospn:
+                    self.logger.fail("--spn and --nospn are mutually exclusive")
+                    return False
+                if self.args.additional_ticket and self.args.u2u:
+                    self.logger.fail("--u2u cannot be combined with --additional-ticket")
+                    return False
                 kerb_pass = ""
-                self.username = self.args.delegate
+                # With --additional-ticket the impersonated identity is the client of the supplied evidence ticket, not --delegate
+                self.username = get_ccache_principal(self.args.additional_ticket) if self.args.additional_ticket else self.args.delegate
                 serverName = Principal(self.args.spn if self.args.spn else f"cifs/{self.remoteName}", type=constants.PrincipalNameType.NT_SRV_INST.value)
-                tgs, sk = kerberos_login_with_S4U(domain, self.hostname, username, password, nthash, lmhash, aesKey, kdcHost, self.args.delegate, serverName, useCache, no_s4u2proxy=self.args.no_s4u2proxy, u2u=self.args.u2u)
+                tgs, sk = kerberos_login_with_S4U(domain, self.hostname, username, password, nthash, lmhash, aesKey, kdcHost, self.args.delegate, serverName, useCache, no_s4u2proxy=self.args.no_s4u2proxy, u2u=self.args.u2u, additional_ticket=self.args.additional_ticket, nospn=self.args.nospn, target_tgt=self.args.tgt)
                 self.logger.debug(f"TGS obtained for {self.args.delegate} for {serverName}")
+
+                if self.args.generate_st:
+                    # Save the ST as returned by S4U2Proxy, before the login-only SPN swap below, so the saved sname stays the requested --spn (reusable as evidence across accounts)
+                    self.save_st(tgs, sk)
+
+                if self.args.nospn:
+                    # The ST targets an SPN-less user and is encrypted with that user's TGT session key, so it cannot authenticate an SMB login: stop here like getST.py
+                    self.logger.success(f"S4U2Proxy+U2U Service Ticket for SPN-less user '{self.args.nospn}' saved; skipping SMB login")
+                    return True
+
+                if self.args.generate_st and self.args.spn and "/" in self.args.spn:
+                    # The saved ST is bound to the SPN host's account key: if that host is not the connection target, the SMB login below can never succeed (it is only kept to allow a side-session when the SPN is a service on the target itself)
+                    spn_host = self.args.spn.split("/", 1)[1].split(".")[0]
+                    spn_targets_other_host = spn_host.upper() != self.hostname.upper()
 
                 spn = f"cifs/{self.remoteName}"
                 if self.args.spn:
                     self.logger.debug(f"Swapping SPN to {spn} for TGS")
                     tgs = kerberos_altservice(tgs, spn)
-
-                if self.args.generate_st:
-                    self.save_st(tgs, sk, spn if self.args.spn else None)
 
             if not tgs and not useCache:
                 self.logger.debug(f"TGS for cifs/{self.remoteName} will be requested")
@@ -476,6 +495,9 @@ class smb(connection):
             self.logger.fail(f"{domain}\\{self.username}{used_ccache} {e}")
             return False
         except SessionError as e:
+            if spn_targets_other_host:
+                self.logger.info(f"Service Ticket for '{self.args.spn}' saved; SMB login to {self.hostname} not applicable (SPN targets another host)")
+                return True
             error, desc = e.getErrorString()
             used_ccache = " from ccache" if useCache else f":{process_secret(kerb_pass)}"
             if self.args.delegate:
@@ -747,7 +769,7 @@ class smb(connection):
                 if self.host not in relay_list.read():
                     relay_list.write(self.host + "\n")
 
-    def save_st(self, st, sk, new_spn=None):
+    def save_st(self, st, sk):
         ccache = CCache()
         tgs_rep = st["KDC_REP"]
         session_key = sk
@@ -757,13 +779,6 @@ class smb(connection):
         except SessionKeyDecryptionError as e:
             self.logger.fail(f"Failed to decrypt session key: {e}")
             return
-
-        if new_spn:
-            # there is a new principal, likely from tampering the SPN during S4U2proxy
-            realm = get_realm_from_ticket(st)
-            principal = Principal(f"{new_spn}@{realm}", type=constants.PrincipalNameType.NT_SRV_INST.value)
-            self.logger.debug(f"Using principal {principal} for ST")
-            ccache.credentials[0]["server"].fromPrincipal(principal)
 
         st_file = f"{self.args.generate_st.removesuffix('.ccache')}.ccache"
         ccache.saveFile(st_file)
