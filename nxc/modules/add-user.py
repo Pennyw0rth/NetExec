@@ -126,24 +126,18 @@ class NXCModule:
         else:
             dn = f"CN={self.user_name},CN=Users,{connection.baseDN}"
 
-        created = False
         try:
             if self.delete:
                 ldap.delete(dn)
             else:
-                ldap.add(dn, ["top", "person", "organizationalPerson", "user"], {"cn": self.user_name, "sAMAccountName": self.user_name})
-                created = True
                 # https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/6e803168-f140-4d23-b2d3-c3a8ab5917d2
-                password = f'"{self.user_password}"'.encode("utf-16-le")
-                ldap.modify(dn, {"unicodePwd": [(MODIFY_REPLACE, password)]})
-                ldap.modify(dn, {
-                    "userAccountControl": [(MODIFY_REPLACE, 0x200)],
-                    "pwdLastSet": [(MODIFY_REPLACE, -1)],
+                ldap.add(dn, ["top", "person", "organizationalPerson", "user"], {
+                    "cn": self.user_name,
+                    "sAMAccountName": self.user_name,
+                    "userAccountControl": 0x200,
+                    "unicodePwd": f'"{self.user_password}"'.encode("utf-16-le"),
                 })
         except LDAPSessionError as e:
-            if created:
-                context.log.fail(f"User '{self.user_name}' was created but remains disabled and needs cleanup: {e}")
-            else:
-                context.log.fail(f"Failed to {'delete' if self.delete else 'add'} user '{self.user_name}': {e}")
+            context.log.fail(f"Failed to {'delete' if self.delete else 'add'} user '{self.user_name}': {e}")
             return None
         return connection.targetDomain, "domain"
