@@ -120,7 +120,7 @@ class NXCModule:
         ldap = connection.ldap_connection
         if self.delete:
             user_filter = f"(&(objectCategory=person)(objectClass=user)(sAMAccountName={escape_filter_chars(self.user_name)}))"
-            entries = parse_result_attributes(connection.search(user_filter, ["distinguishedName"], baseDN=connection.baseDN))
+            entries = parse_result_attributes(connection.search(user_filter, ["distinguishedName"]))
             if len(entries) != 1:
                 context.log.fail(f"Expected one LDAP user named '{self.user_name}', found {len(entries)}")
                 return None
