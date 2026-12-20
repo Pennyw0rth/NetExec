@@ -134,7 +134,15 @@ class NXCModule:
         try:
             if not self.is_self_change or not (self.connection.password or self.connection.nthash):
                 user_handle = self.samr_open_user(dce, self.target_username)
-                samr.hSamrSetNTInternal1(dce, user_handle, self.newpass, self.new_nthash)
+                if self.new_nthash:
+                    samr.hSamrSetNTInternal1(dce, user_handle, self.newpass, self.new_nthash)
+                else:
+                    samr.hSamrSetPasswordInternal4New(dce, user_handle, self.newpass)
+                    # hSamrSetPasswordInternal4New marks the password as expired
+                    info = samr.hSamrQueryInformationUser2(dce, user_handle, samr.USER_INFORMATION_CLASS.UserAllInformation)["Buffer"]
+                    info["All"]["WhichFields"] = samr.USER_ALL_PASSWORDEXPIRED
+                    info["All"]["PasswordExpired"] = 0
+                    samr.hSamrSetInformationUser2(dce, user_handle, info)
                 self.context.log.success(f"Successfully reset password for '{self.target_username}'")
             elif self.newpass:
                 samr.hSamrUnicodeChangePasswordUser2(dce, "\x00", self.target_username, self.connection.password, self.newpass, "", self.connection.nthash)
