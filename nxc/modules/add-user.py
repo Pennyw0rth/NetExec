@@ -93,11 +93,13 @@ class NXCModule:
                     request["AccountType"] = samr.USER_NORMAL_ACCOUNT
                     request["DesiredAccess"] = samr.USER_ALL_ACCESS
                     user_handle = dce.request(request)["UserHandle"]
-                    samr.hSamrSetNTInternal1(dce, user_handle, self.user_password)
-                    info = samr.hSamrQueryInformationUser2(dce, user_handle, samr.USER_INFORMATION_CLASS.UserControlInformation)["Buffer"]
-                    if info["Control"]["UserAccountControl"] & samr.USER_ACCOUNT_DISABLED:
-                        info["Control"]["UserAccountControl"] &= ~samr.USER_ACCOUNT_DISABLED
-                        samr.hSamrSetInformationUser2(dce, user_handle, info)
+                    samr.hSamrSetPasswordInternal4New(dce, user_handle, self.user_password)
+                    # hSamrSetPasswordInternal4New marks the password as expired
+                    info = samr.hSamrQueryInformationUser2(dce, user_handle, samr.USER_INFORMATION_CLASS.UserAllInformation)["Buffer"]
+                    info["All"]["WhichFields"] = samr.USER_ALL_USERACCOUNTCONTROL | samr.USER_ALL_PASSWORDEXPIRED
+                    info["All"]["UserAccountControl"] = samr.USER_NORMAL_ACCOUNT
+                    info["All"]["PasswordExpired"] = 0
+                    samr.hSamrSetInformationUser2(dce, user_handle, info)
             except Exception as e:
                 if not self.delete and user_handle is not None:
                     context.log.fail(f"User '{self.user_name}' was created but remains disabled and needs cleanup: {e}")
