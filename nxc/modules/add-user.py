@@ -1,7 +1,7 @@
 from contextlib import suppress
 
 from impacket.dcerpc.v5 import samr
-from impacket.ldap.ldap import LDAPSessionError, MODIFY_REPLACE, escape_filter_chars
+from impacket.ldap.ldap import LDAPSessionError, escape_filter_chars
 
 from nxc.helpers.misc import CATEGORY
 from nxc.helpers.rpc import NXCRPCConnection
