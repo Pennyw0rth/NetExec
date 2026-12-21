@@ -339,6 +339,13 @@ class UserCredentialDB(BaseDB):
 
         return self.db_execute(q).all()
 
+    def get_user(self, domain, username):
+        q = select(self.UsersTable).filter(
+            func.lower(self.UsersTable.c.domain) == func.lower(domain),
+            func.lower(self.UsersTable.c.username) == func.lower(username),
+        )
+        return self.db_execute(q).all()
+
     def remove_credentials(self, creds_id):
         """Removes a credential ID from the database"""
         self.db_execute(delete(self.UsersTable).where(self.UsersTable.c.id.in_(creds_id)))

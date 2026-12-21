@@ -502,13 +502,6 @@ class database(UserCredentialDB, RelationDB, DpapiDB):
             q = q.filter(func.lower(self.UsersTable.c.username).like(like_term))
         return self.db_execute(q).all()
 
-    def get_user(self, domain, username):
-        q = select(self.UsersTable).filter(
-            func.lower(self.UsersTable.c.domain) == func.lower(domain),
-            func.lower(self.UsersTable.c.username) == func.lower(username),
-        )
-        return self.db_execute(q).all()
-
     def get_domain_controllers(self, domain=None):
         return self.get_hosts(filter_term="dc", domain=domain)
 
