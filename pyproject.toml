@@ -30,6 +30,7 @@ dependencies = [
     "masky>=0.2.1",
     "neo4j>=5.0.0",
     "netifaces (>=0.11.0,<0.12.0)",
+    "nls-runtime-nxc>=3.12.8",
     "paramiko>=3.3.1",
     "pefile (>=2024.8.26,<2025.0.0)",
     "psycopg[binary]>=3.1.0",
@@ -95,6 +96,8 @@ dev = [
 # malicious or compromised releases before they are selected during resolution.
 [tool.uv]
 exclude-newer = "1 day"
+# Temporary: nls-runtime-nxc 3.12.8 was published 2026-12-21, remove once it is older than 1 day
+exclude-newer-package = { nls-runtime-nxc = "2026-12-21T18:00:00Z" }
 
 [tool.ruff]
 preview = true
