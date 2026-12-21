@@ -1,7 +1,4 @@
-# nxc/modules/winpeas.py
-# Author: Gabriel Won-Held — https://github.com/gabrielwonheld
-# License: BSD-2 (to match NetExec)
-
+import contextlib
 import os
 import re
 import time
@@ -10,15 +7,11 @@ import urllib.request
 
 from nxc.helpers.misc import CATEGORY
 
-_ANSI = re.compile(r"\x1b\[([0-9;]*)m")
-
 
 class NXCModule:
     name = "winpeas"
     description = "Upload and run winPEAS, pull the output back and highlight the findings"
     supported_protocols = ["smb", "winrm"]
-    opsec_safe = False
-    multiple_hosts = True
     category = CATEGORY.PRIVILEGE_ESCALATION
 
     PEASS_LATEST = (
@@ -26,12 +19,13 @@ class NXCModule:
     )
 
     _STABLE_CYCLES = 2
+    _ANSI = re.compile(r"\x1b\[([0-9;]*)m")
 
     def options(self, context, module_options):
-        """
+        r"""
         BINARY    Local path to winPEASany.exe. If empty, the latest PEASS-ng release is downloaded.
         ARGS      winPEAS arguments (e.g. "systeminfo userinfo"). Default: full run.
-        RPATH     Remote staging dir (SMB mode), absolute with drive letter. Default: C:\\Windows\\Temp
+        RPATH     Remote staging dir (SMB mode), absolute with drive letter. Default: C:\Windows\Temp
         OUTDIR    Local directory for the per-host raw log. Default: ~/.nxc/logs
         CLEANUP   Delete the remote exe and out.txt when done. Default: True
         MAXPERSEC Cap of red lines shown per section in the summary ([!] alerts don't count). Default: 8
@@ -56,7 +50,7 @@ class NXCModule:
         self.poll = int(module_options.get("POLL", 15))
         self._payload = None
 
-    def _ensure_binary(self, context):
+    def ensure_binary(self, context):
         if self._payload is not None:
             return True
         if self.binary:
@@ -82,10 +76,10 @@ class NXCModule:
             context.log.display(f"winPEAS downloaded ({len(self._payload)} bytes)")
         return True
 
-    def _segments(self, line):
+    def segments(self, line):
         """Split the line into (active_color_code, text) pairs, in order."""
         out, pos, cur = [], 0, ""
-        for m in _ANSI.finditer(line):
+        for m in self._ANSI.finditer(line):
             chunk = line[pos:m.start()]
             if chunk:
                 out.append((cur, chunk))
@@ -115,13 +109,13 @@ class NXCModule:
         r"(?:Everyone|Users|Interactive|NT AUTHORITY|Domain Users|"
         r"S-1-1-0|S-1-5-11|S-1-5-4|S-1-5-32-545)\s*\[(?:Allow|Deny)")
 
-    def _title(self, clean):
+    def title(self, clean):
         """Section name from the header: strip box-drawing and the trailing TTPs."""
         t = self._BOX_RE.sub(" ", clean.split("╣")[-1])
         t = self._TTP_RE.sub("", t)
         return t.strip() or "(section)"
 
-    def _parse_findings(self, context, raw):
+    def parse_findings(self, context, raw):
         """
         Built-in parser (no external dependency — no peas2json needed).
 
@@ -138,7 +132,7 @@ class NXCModule:
         alerts, highs = [], []
 
         for line in raw.splitlines():
-            clean = _ANSI.sub("", line).rstrip("\r\n ")
+            clean = self._ANSI.sub("", line).rstrip("\r\n ")
             if not clean:
                 continue
 
@@ -152,13 +146,13 @@ class NXCModule:
                     continue
 
             if "╣" in clean:
-                section = self._title(clean)
+                section = self.title(clean)
                 continue
             if set(clean) <= self._BOXCHARS:
                 continue
             if any(b in clean for b in self._BANNER):
                 continue
-            if not any(code == "1;31" and t.strip() for code, t in self._segments(line)):
+            if not any(code == "1;31" and t.strip() for code, t in self.segments(line)):
                 continue
 
             if "[!]" in clean:
@@ -179,7 +173,7 @@ class NXCModule:
             context.log.display("No red findings — check the full raw log")
             return
 
-        def _dump(header, items):
+        def dump(header, items):
             context.log.success(header)
             last = None
             for sec, clean in items:
@@ -189,19 +183,19 @@ class NXCModule:
                 context.log.highlight(f"    {clean}")
 
         if alerts:
-            _dump(f"[!] {len(alerts)} actionable ALERT(s):", alerts)
+            dump(f"[!] {len(alerts)} actionable ALERT(s):", alerts)
         if highs:
-            _dump(f"[*] {len(highs)} high-signal HIGHLIGHT(s):", highs)
+            dump(f"[*] {len(highs)} high-signal HIGHLIGHT(s):", highs)
 
-        def _suppressed(sec):
+        def suppressed(sec):
             return any(s.lower() in sec.lower() for s in self.suppress)
 
-        shown = sum(len(v) for sec, v in groups.items() if not _suppressed(sec))
+        shown = sum(len(v) for sec, v in groups.items() if not suppressed(sec))
         if groups:
             context.log.display(f"+ {shown} other red line(s) (cap {self.cap}/section):")
             for sec in order:
                 items = list(groups[sec].items())
-                if _suppressed(sec):
+                if suppressed(sec):
                     context.log.display(f"  ── {sec} ── ({len(items)}) [suppressed]")
                     continue
                 context.log.display(f"  ── {sec} ── ({len(items)})")
@@ -210,7 +204,7 @@ class NXCModule:
                 if len(items) > self.cap:
                     context.log.display(f"    ... +{len(items) - self.cap} (see raw log)")
 
-    def _remote_size(self, connection, path):
+    def remote_size(self, connection, path):
         """File size on the share, or None if it doesn't exist yet."""
         try:
             items = connection.conn.listPath(self.share, path)
@@ -218,9 +212,9 @@ class NXCModule:
         except Exception:
             return None
 
-    def _wait_for_output(self, context, connection, path):
+    def wait_for_output(self, context, connection, path):
         """
-        winPEAS is too long for wmiexec's output polling. Instead of waiting on
+        The winPEAS run is too long for wmiexec's output polling. Instead of waiting on
         the exec, we fire it in the background and watch out.txt: once it exists
         and stops growing for _STABLE_CYCLES cycles, winPEAS has finished.
         """
@@ -228,7 +222,7 @@ class NXCModule:
         while waited < self.maxwait:
             time.sleep(self.poll)
             waited += self.poll
-            size = self._remote_size(connection, path)
+            size = self.remote_size(connection, path)
             if size is None:
                 context.log.debug(f"out.txt not there yet ({waited}s)")
                 continue
@@ -242,7 +236,7 @@ class NXCModule:
                 context.log.display(f"winPEAS running... out.txt {size} bytes ({waited}s)")
         return last > 0
 
-    def _stage_paths(self, connection):
+    def stage_paths(self, connection):
         """Per-host local temp paths so concurrent hosts don't clobber each other."""
         tag = re.sub(r"[^A-Za-z0-9_.-]", "_", str(getattr(connection, "host", "host")))
         return f"/tmp/_wp_stage_{tag}.exe", f"/tmp/_wp_out_{tag}.txt"
@@ -258,7 +252,7 @@ class NXCModule:
         """
         remote_exe = self.tmp_share + "wp.exe"
         remote_out = self.tmp_share + "out.txt"
-        local_stage, local_out = self._stage_paths(connection)
+        local_stage, local_out = self.stage_paths(connection)
 
         context.log.display(f"Uploading winPEAS -> \\\\{self.share}{remote_exe}")
         with open(local_stage, "wb") as fh:
@@ -275,7 +269,7 @@ class NXCModule:
         connection.execute(cmd, False)
 
         raw = b""
-        if self._wait_for_output(context, connection, remote_out):
+        if self.wait_for_output(context, connection, remote_out):
             try:
                 with open(local_out, "wb") as fh:
                     connection.conn.getFile(self.share, remote_out, fh.write)
@@ -292,16 +286,14 @@ class NXCModule:
                 try:
                     connection.conn.deleteFile(self.share, name)
                 except Exception as e:
-                    context.log.fail(f"[OPSEC] cleanup of {name} failed: {e}")
+                    context.log.fail(f"Cleanup of {name} failed: {e}")
         for p in (local_stage, local_out):
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(p)
-            except OSError:
-                pass
 
         return raw.decode(errors="replace")
 
-    def _deliver_winrm(self, context, connection):
+    def deliver_winrm(self, context, connection):
         """
         WinRM mode: runs in the USER's context (works for non-admin users in the
         Remote Management Users group). Uses the winrm protocol's own
@@ -320,7 +312,7 @@ class NXCModule:
             tmp = "C:\\Windows\\Temp"
         remote_exe = f"{tmp}\\wp.exe"
         remote_out = f"{tmp}\\out.txt"
-        local_stage, local_out = self._stage_paths(connection)
+        local_stage, local_out = self.stage_paths(connection)
 
         with open(local_stage, "wb") as fh:
             fh.write(self._payload)
@@ -352,16 +344,14 @@ class NXCModule:
                 connection.execute(f'Remove-Item -Force "{remote_exe}","{remote_out}" '
                                    "-ErrorAction SilentlyContinue", False, shell_type="powershell")
             except Exception as e:
-                context.log.fail(f"[OPSEC] winrm cleanup failed: {e}")
+                context.log.fail(f"winrm cleanup failed: {e}")
         for p in (local_stage, local_out):
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(p)
-            except OSError:
-                pass
 
         return raw.decode(errors="replace")
 
-    def _handle_output(self, context, connection, raw):
+    def handle_output(self, context, connection, raw):
         if not raw:
             return
         os.makedirs(self.outdir, exist_ok=True)
@@ -369,24 +359,24 @@ class NXCModule:
         with open(logfile, "w", errors="replace") as fh:
             fh.write(raw)
         context.log.success(f"winPEAS output saved: {logfile}")
-        self._parse_findings(context, raw)
+        self.parse_findings(context, raw)
         context.log.success(f"Full winPEAS log saved: {logfile}")
 
     def on_admin_login(self, context, connection):
         if getattr(connection.args, "protocol", "smb") != "smb":
             return
-        if not self._ensure_binary(context):
+        if not self.ensure_binary(context):
             return
         raw = self.deliver_and_run_smb(context, connection)
-        self._handle_output(context, connection, raw)
+        self.handle_output(context, connection, raw)
 
     def on_login(self, context, connection):
         proto = getattr(connection.args, "protocol", "smb")
         if proto == "winrm":
-            if not self._ensure_binary(context):
+            if not self.ensure_binary(context):
                 return
-            raw = self._deliver_winrm(context, connection)
-            self._handle_output(context, connection, raw)
+            raw = self.deliver_winrm(context, connection)
+            self.handle_output(context, connection, raw)
         elif proto == "smb" and not getattr(connection, "admin_privs", False):
             context.log.display("winpeas (smb) needs admin on the target. Without admin, "
                                 "run it in the user's context via winrm: nxc winrm ... -M winpeas")
