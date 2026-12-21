@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import json
 import os
-import socket
 from errno import EHOSTUNREACH, ETIMEDOUT, ENETUNREACH
 from binascii import hexlify
 from datetime import datetime
@@ -176,7 +175,7 @@ class ldap(connection):
             elif str(e).find("data 52e") >= 0:
                 ldap_connection = ldap_impacket.LDAPConnection(url=ldap_url, baseDN=self.baseDN, dstIp=self.host, timeout=self.args.ldap_timeout)
                 new_cbv = bytearray(ldap_connection.channel_binding_value)
-                new_cbv[15] = (new_cbv[3] + 1) % 256
+                new_cbv[15] = (new_cbv[15] + 1) % 256
                 ldap_connection.channel_binding_value = bytes(new_cbv)
                 try:
                     ldap_connection.login(user=" ", domain=self.domain)
@@ -923,8 +922,11 @@ class ldap(connection):
     def dc_list(self):
         # bypass host resolver configuration via configure=False (default pulls from /etc/resolv.conf or registry on Windows)
         resolv = resolver.Resolver(configure=False)
-        ns = self.args.dns_server or self.host
-        resolv.nameservers = [socket.gethostbyname(ns)]
+        try:
+            resolv.nameservers = [self.args.dns_server or self.resolver(self.host)["host"]]
+        except ValueError:
+            self.logger.fail(f"Could not resolve DNS server {self.args.dns_server or self.host}")
+            return
         self.logger.debug(f"DNS Server option: {self.args.dns_server}, using DNS server: {resolv.nameservers}")
         resolv.timeout = self.args.dns_timeout
 
