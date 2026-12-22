@@ -37,7 +37,7 @@ class NXCModule:
     def options(self, context, module_options):
         """No options available"""
 
-    def get_description(self, binary_data):
+    def get_description(self, context, binary_data):
         # Extract the file description from version info
         try:
             pe = pefile.PE(data=binary_data, fast_load=True)
@@ -50,12 +50,12 @@ class NXCModule:
                             if desc:
                                 return desc.decode().strip()
         except Exception as e:
-            self.context.log.debug(f"Failed to extract PE info: {e}")
+            context.log.debug(f"Failed to extract PE info: {e}")
         return None
 
     def on_admin_login(self, context, connection):
         target_path = "\\Windows\\System32"
-        tampered = False
+        consistent = True
 
         for exe, expected_descs in self.expected_descriptions.items():
             try:
@@ -65,14 +65,15 @@ class NXCModule:
                 binary = buf.getvalue()
 
                 # Extract and normalize the file description
-                file_desc = self.get_description(binary)
+                file_desc = self.get_description(context, binary)
                 if not file_desc:
+                    consistent = False
                     context.log.fail(f"{exe}: could not extract FileDescription")
                     continue
 
                 # Check if the description is as expected
                 if file_desc not in expected_descs:
-                    tampered = True
+                    consistent = False
                     if file_desc in self.backdoor_descriptions:
                         context.log.highlight(f"BACKDOOR DETECTED: {exe} has FileDescription '{file_desc}'")
                     else:
@@ -83,7 +84,12 @@ class NXCModule:
                             expected_str = f"one of: {expected_str}"
                         context.log.highlight(f"SUSPICIOUS: {exe} has unexpected FileDescription '{file_desc}' (expected {expected_str})")
             except Exception as e:
-                context.log.debug(f"Failed to process {exe}: {e}")
+                # Not every Windows version ships all of these binaries
+                if "STATUS_OBJECT_NAME_NOT_FOUND" in str(e):
+                    context.log.debug(f"{exe} not found on the target")
+                else:
+                    consistent = False
+                    context.log.fail(f"Failed to process {exe}: {e}")
 
-        if not tampered:
+        if consistent:
             context.log.display("All lock screen executable descriptions are consistent with the expected values")
