@@ -345,7 +345,7 @@ def asreq_user_status(username, domain, kdc_host, timeout=None):
     seq_set_iter(req_body, "etype", (int(constants.EncryptionTypes.aes256_cts_hmac_sha1_96.value), int(constants.EncryptionTypes.aes128_cts_hmac_sha1_96.value), int(constants.EncryptionTypes.rc4_hmac.value)))
 
     try:
-        response = sendReceive(encoder.encode(as_req), realm, kdc_host, timeout=timeout)
+        response = sendReceive(encoder.encode(as_req), realm, kdc_host, timeout=timeout, replyTimeout=timeout)
     except KerberosError as e:
         return e.getErrorCode()
 
