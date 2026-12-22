@@ -8,9 +8,10 @@ from os.path import join as path_join
 import nxc
 from nxc.paths import NXC_PATH
 from nxc.loaders.protocolloader import ProtocolLoader
-from nxc.helpers.logger import highlight
+from nxc.helpers.logger import highlight, colorize
 from nxc.helpers.args import DisplayDefaultsNotNone
 from nxc.logger import nxc_logger, setup_debug_logging
+from rich.color import Color, blend_rgb
 import importlib.metadata
 
 
@@ -51,20 +52,13 @@ def gen_cli_args():
     dns_group.add_argument("--dns-timeout", action="store", type=int, default=3, help="DNS query timeout in seconds")
 
     parser = argparse.ArgumentParser(
-        description=rf"""
-     .   .
-    .|   |.     _   _          _     _____
-    ||   ||    | \ | |   ___  | |_  | ____| __  __   ___    ___
-    \\( )//    |  \| |  / _ \ | __| |  _|   \ \/ /  / _ \  / __|
-    .=[ ]=.    | |\  | |  __/ | |_  | |___   >  <  |  __/ | (__
-   / /˙-˙\ \   |_| \_|  \___|  \__| |_____| /_/\_\  \___|  \___|
-   ˙ \   / ˙
-     ˙   ˙
+        description=f"""
+{gen_banner()}
 
-    The network execution tool
-    Maintained as an open source project by @NeffIsBack, @MJHallenbeck, @_zblurx
+    {colorize('The network execution tool', 'bold bright_white')}
+    Maintained as an open source project by {colorize('@NeffIsBack', '#d2a8ff')}, {colorize('@MJHallenbeck', '#d2a8ff')}, {colorize('@_zblurx', '#d2a8ff')}
 
-    For documentation and usage examples, visit: https://www.netexec.wiki/
+    For documentation and usage examples, visit: {colorize('https://www.netexec.wiki/', '#58a6ff')}
 
     {highlight('Version', 'red')} : {highlight(VERSION)}
     {highlight('Codename', 'red')}: {highlight(CODENAME)}
@@ -136,6 +130,27 @@ def gen_cli_args():
         args.get_output_tries = args.get_output_tries * 10
 
     return args, [CODENAME, VERSION, COMMIT, DISTANCE]
+
+
+def gen_banner():
+    """Banner art: purple figure, NetExec letters in a purple -> blue -> cyan gradient over columns 14 to 66 (one color per column)"""
+    purple, blue, cyan = (Color.parse(color).triplet for color in ("#d2a8ff", "#58a6ff", "#39c5cf"))
+    art = r"""     .   .
+    .|   |.     _   _          _     _____
+    ||   ||    | \ | |   ___  | |_  | ____| __  __   ___    ___
+    \\( )//    |  \| |  / _ \ | __| |  _|   \ \/ /  / _ \  / __|
+    .=[ ]=.    | |\  | |  __/ | |_  | |___   >  <  |  __/ | (__
+   / /˙-˙\ \   |_| \_|  \___|  \__| |_____| /_/\_\  \___|  \___|
+   ˙ \   / ˙
+     ˙   ˙"""
+    banner = ""
+    for line in art.splitlines(keepends=True):
+        banner += colorize(line[:14], "bold #a06ddf")
+        for col, char in enumerate(line[14:], 14):
+            pos = (col - 14) / 52
+            color = blend_rgb(purple, blue, pos / 0.55) if pos < 0.55 else blend_rgb(blue, cyan, (pos - 0.55) / 0.45)
+            banner += colorize(char, f"bold {color.hex}")
+    return banner
 
 
 def get_module_names():

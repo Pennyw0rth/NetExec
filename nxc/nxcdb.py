@@ -40,6 +40,17 @@ def write_csv(filename, headers, entries):
             csv_file.writerow(entry)
 
 
+def host_csv_headers(hosts_table, mode="simple"):
+    """Return the CSV header for a hosts export, taken from the protocol's own HostsTable.
+
+    "simple" keeps the first 8 columns, the historical width of the SMB export, "detailed" returns them all.
+    """
+    columns = tuple(col.name for col in hosts_table.columns)
+    if mode == "detailed":
+        return columns
+    return columns[:8]
+
+
 def write_list(filename, entries):
     """Writes a file with a simple list"""
     with open(os.path.expanduser(filename), "w") as export_file:
@@ -169,39 +180,13 @@ class DatabaseNavigator(cmd.Cmd):
                 print("[-] invalid arguments, export hosts <simple|detailed|signing> <filename>")
                 return
 
-            csv_header_simple = (
-                "id",
-                "ip",
-                "hostname",
-                "domain",
-                "os",
-                "dc",
-                "smbv1",
-                "signing",
-            )
-            csv_header_detailed = (
-                "id",
-                "ip",
-                "hostname",
-                "domain",
-                "os",
-                "dc",
-                "smbv1",
-                "signing",
-                "spooler",
-                "zerologon",
-                "petitpotam",
-            )
             filename = line[2]
 
             if line[1].lower() == "simple":
-                hosts = self.db.get_hosts()
-                simple_hosts = [host[:8] for host in hosts]
-                write_csv(filename, csv_header_simple, simple_hosts)
-            # TODO: maybe add more detail like who is an admin on it, shares discovered, etc
+                csv_header = host_csv_headers(self.db.HostsTable, "simple")
+                write_csv(filename, csv_header, [host[: len(csv_header)] for host in self.db.get_hosts()])
             elif line[1].lower() == "detailed":
-                hosts = self.db.get_hosts()
-                write_csv(filename, csv_header_detailed, hosts)
+                write_csv(filename, host_csv_headers(self.db.HostsTable, "detailed"), self.db.get_hosts())
             elif line[1].lower() == "signing":
                 hosts = self.db.get_hosts("signing")
                 signing_hosts = [host[1] for host in hosts]
@@ -217,11 +202,11 @@ class DatabaseNavigator(cmd.Cmd):
                 return
 
             shares = self.db.get_shares()
-            csv_header = ("id", "host", "userid", "name", "remark", "read", "write")
+            csv_header = ("id", "host", "userid", "name", "read", "write", "type", "remark")
             filename = line[2]
 
             if line[1].lower() == "simple":
-                write_csv(filename, csv_header, shares)
+                write_csv(filename, csv_header, [(share.id, share.hostid, share.userid, share.name, share.read, share.write, share.type, share.remark) for share in shares])
                 print("[+] shares exported")
             # Detailed view gets hostname, usernames, and true false statement
             elif line[1].lower() == "detailed":
@@ -235,9 +220,10 @@ class DatabaseNavigator(cmd.Cmd):
                         share_host,  # hosts
                         f"{user[1]}\\{user[2]}",  # userID
                         share[3],  # name
-                        share[4],  # remark
                         bool(share[5]),  # read
                         bool(share[6]),  # write
+                        share[7],  # type
+                        share[4],  # remark
                     )
                     formatted_shares.append(entry)
                 write_csv(filename, csv_header, formatted_shares)

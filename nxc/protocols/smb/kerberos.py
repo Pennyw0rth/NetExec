@@ -336,7 +336,7 @@ def asreq_user_status(username, domain, kdc_host, timeout=None):
     seq_set(req_body, "sname", Principal(f"krbtgt/{realm}", type=constants.PrincipalNameType.NT_PRINCIPAL.value).components_to_asn1)
     req_body["realm"] = realm
 
-    now = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+    now = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
     req_body["till"] = KerberosTime.to_asn1(now)
     req_body["rtime"] = KerberosTime.to_asn1(now)
     req_body["nonce"] = random.getrandbits(31)

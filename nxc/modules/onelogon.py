@@ -55,7 +55,7 @@ class NXCModule:
                                 # Strip the surrounding double quotes from the extracted string
                                 found_dacls.append({"name": policy.get_shortname(), "data": value[2:].strip('"')})
                             except Exception as e:
-                                context.log.error(f"Could not parse Registry Policy (error: {e}): {section} {key} {value}")
+                                context.log.fail(f"Could not parse Registry Policy (error: {e}): {section} {key} {value}")
             except SessionError as e:
                 # Catch and safely ignore expected "file not found" errors for policies without security settings
                 if "STATUS_OBJECT_NAME_NOT_FOUND" in str(e) or "STATUS_NO_SUCH_FILE" in str(e):
@@ -63,23 +63,23 @@ class NXCModule:
                 else:
                     context.log.debug(f"SMB Session Error reading policy {policy.get_shortname()}: {e}")
             except Exception as e:
-                context.log.error(f"Error parsing policy {policy.get_shortname()}, {e.__class__.__name__}: {e}")
+                context.log.fail(f"Error parsing policy {policy.get_shortname()}, {e.__class__.__name__}: {e}")
 
         if found_dacls:
             context.log.success(f"Found {len(found_dacls)} matching policies in SYSVOL Share.")
             for dacl in found_dacls:
                 context.log.success(f"Found vulnerable channel allow list in policy '{dacl['name']}': '{dacl['data']}'")
         else:
-            context.log.error("No matching policies found in SYSVOL Share.")
+            context.log.fail("No matching policies found in SYSVOL Share.")
 
     def on_admin_login(self, context, connection):
         try:
-            remoteOps = RemoteOperations(connection.conn, False)
-            remoteOps.enableRegistry()
+            with RemoteOperations(connection.conn, False) as remoteOps:
+                remoteOps.enableRegistry()
 
-            regHandle = rrp.hOpenLocalMachine(remoteOps._RemoteOperations__rrp)["phKey"]
-            keyHandle = rrp.hBaseRegOpenKey(remoteOps._RemoteOperations__rrp, regHandle, "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters")["phkResult"]
-            value = rrp.hBaseRegQueryValue(remoteOps._RemoteOperations__rrp, keyHandle, "VulnerableChannelAllowList")[1].rstrip("\x00")
-            context.log.success(f"Found VulnerableChannelAllowList registry configuration: {value}")
+                regHandle = rrp.hOpenLocalMachine(remoteOps._RemoteOperations__rrp)["phKey"]
+                keyHandle = rrp.hBaseRegOpenKey(remoteOps._RemoteOperations__rrp, regHandle, "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters")["phkResult"]
+                value = rrp.hBaseRegQueryValue(remoteOps._RemoteOperations__rrp, keyHandle, "VulnerableChannelAllowList")[1].rstrip("\x00")
+                context.log.success(f"Found VulnerableChannelAllowList registry configuration: {value}")
         except Exception as e:
-            context.log.error(f"Error while querying registry: {e}")
+            context.log.fail(f"Error while querying registry: {e}")
