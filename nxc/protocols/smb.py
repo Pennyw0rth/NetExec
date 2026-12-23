@@ -1931,6 +1931,9 @@ class smb(connection):
             self.logger.fail(f"Error enumerating local groups: {e}")
             return
 
+        if self.args.local_groups and not groups:
+            self.logger.fail(f"Group '{self.args.local_groups}' not found")
+            return
         if groups and not self.args.local_groups:
             self.logger.success("Enumerated local groups")
             self.logger.debug(f"Local groups: {groups}")

@@ -85,7 +85,7 @@ class SamrFunc:
                 member_names = self.lsa_query.lookup_sids(member_sids)
                 users = dict(zip(member_sids, member_names, strict=True))
         except Exception as e:
-            self.logger.debug(f"Error enumerating users in {group}: {e}")
+            self.logger.fail(f"Error enumerating members of {', '.join(group)}: {e}")
             return {}
         return users
 
