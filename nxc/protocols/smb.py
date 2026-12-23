@@ -42,6 +42,7 @@ from impacket.dcerpc.v5.samr import SID_NAME_USE
 from impacket.dcerpc.v5.dtypes import MAXIMUM_ALLOWED
 from impacket.krb5.ccache import CCache
 from impacket.krb5.kerberosv5 import SessionKeyDecryptionError, getKerberosTGT, getKerberosTGS, KerberosError
+from impacket.krb5.pkinit import getKerberosTGTPKINIT
 from impacket.krb5.types import KerberosException, Principal
 from impacket.krb5 import constants
 from impacket.dcerpc.v5.dtypes import NULL
@@ -70,6 +71,7 @@ from nxc.connection import connection, sem, requires_admin
 from nxc.helpers.rpc import dcom_FirewallChecker
 from nxc.helpers.misc import gen_random_string, validate_ntlm
 from nxc.helpers.klist import Klist
+from nxc.helpers.pfx import pkinit_credentials
 from nxc.logger import NXCAdapter
 from nxc.paths import NXC_PATH
 from nxc.protocols.smb.kerberos import kerberos_login_with_S4U, kerberos_altservice, get_realm_from_ticket
@@ -774,15 +776,18 @@ class smb(connection):
         userName = Principal(self.username, type=constants.PrincipalNameType.NT_PRINCIPAL.value)
 
         try:
-            tgt, cipher, oldSessionKey, sessionKey = getKerberosTGT(
-                clientName=userName,
-                password=self.password,
-                domain=self.domain.upper(),
-                lmhash=binascii.unhexlify(self.lmhash) if self.lmhash else "",
-                nthash=binascii.unhexlify(self.nthash) if self.nthash else "",
-                aesKey=self.aesKey,
-                kdcHost=self.kdcHost
-            )
+            if self.certificate_auth:  # No password or key to send in the AS-REQ, do a new PKINIT exchange with the certificate
+                tgt, cipher, oldSessionKey, sessionKey = getKerberosTGTPKINIT(userName, self.domain, pkinit_credentials(self.args), kdcHost=self.kdcHost)
+            else:
+                tgt, cipher, oldSessionKey, sessionKey = getKerberosTGT(
+                    clientName=userName,
+                    password=self.password,
+                    domain=self.domain.upper(),
+                    lmhash=binascii.unhexlify(self.lmhash) if self.lmhash else "",
+                    nthash=binascii.unhexlify(self.nthash) if self.nthash else "",
+                    aesKey=self.aesKey,
+                    kdcHost=self.kdcHost
+                )
 
             self.logger.debug(f"TGT successfully obtained for {self.username}@{self.domain}")
             self.logger.debug(f"Using cipher: {cipher}")
