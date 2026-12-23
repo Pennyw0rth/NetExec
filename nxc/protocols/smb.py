@@ -80,7 +80,7 @@ from nxc.protocols.smb.mmcexec import MMCEXEC
 from nxc.protocols.smb.smbspider import SMBSpider
 from nxc.protocols.smb.passpol import PassPolDump
 from nxc.protocols.smb.samruser import UserSamrDump
-from nxc.protocols.smb.samrfunc import SamrFunc
+from nxc.protocols.smb.samrfunc import SamrFunc, LSAQuery
 from nxc.protocols.ldap.gmsa import MSDS_MANAGEDPASSWORD_BLOB
 from nxc.helpers.logger import highlight
 from nxc.helpers.bloodhound import add_user_bh
@@ -2065,6 +2065,20 @@ class smb(connection):
             self.logger.display(f"Done spidering (Completed in {time() - start_time})")
 
         return spider.results
+
+    def get_sid(self):
+        try:
+            lsa_query = LSAQuery(self, self.logger)
+            resp = lsad.hLsarQueryInformationPolicy2(lsa_query.dce, lsa_query.policy_handle, lsad.POLICY_INFORMATION_CLASS.PolicyPrimaryDomainInformation)
+            lsa_query.dce.disconnect()
+        except Exception as e:
+            self.logger.fail(f"Failed to query domain SID: {e}")
+            return
+        domain_sid = resp["PolicyInformation"]["PolicyPrimaryDomainInfo"]["Sid"]
+        if not domain_sid:  # null Sid when the host is not domain joined
+            self.logger.fail("Could not resolve the domain SID, host is not domain joined")
+            return
+        self.logger.highlight(f"Domain SID {domain_sid.formatCanonical()}")
 
     def rid_brute(self, max_rid=None):
         entries = []
