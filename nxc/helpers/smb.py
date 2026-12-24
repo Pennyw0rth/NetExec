@@ -1,8 +1,9 @@
-from impacket.dcerpc.v5 import transport, srvs
+from impacket.dcerpc.v5 import srvs
 from impacket.dcerpc.v5.dtypes import OWNER_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION
 from impacket.ldap import ldaptypes
 from impacket.smbconnection import SMBConnection
 
+from nxc.helpers.rpc import NXCRPCConnection
 from nxc.protocols.ldap.constants import ACCESS_MASK_TO_TEXT_LOOKUP
 
 
@@ -42,33 +43,13 @@ def get_share_security_descriptor(connection, share_name, path, sec_info_flags=N
     if sec_info_flags is None:
         sec_info_flags = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
 
-    rpc_transport = transport.SMBTransport(
-        connection.host,
-        connection.host,
-        filename=r"\srvsvc",
-        smb_connection=connection.conn,
-    )
-
-    rpc_transport.set_credentials(
-        connection.username,
-        connection.password,
-        connection.domain,
-        connection.lmhash,
-        connection.nthash,
-        connection.aesKey,
-    )
-    rpc_transport.set_kerberos(connection.kerberos, connection.kdcHost)
-
-    dce = rpc_transport.get_dce_rpc()
-    dce.connect()
-    dce.bind(srvs.MSRPC_UUID_SRVS)
-
     # SRVS RPC requires null-terminated strings
     rpc_share = f"{share_name}\x00"
     rpc_path = f"\\{path.replace('/', chr(92))}\x00"
 
-    raw = srvs.hNetrpGetFileSecurity(dce, rpc_share, rpc_path, sec_info_flags)
-    dce.disconnect()
+    with NXCRPCConnection(connection) as rpc:
+        dce = rpc.connect(r"\srvsvc", srvs.MSRPC_UUID_SRVS)
+        raw = srvs.hNetrpGetFileSecurity(dce, rpc_share, rpc_path, sec_info_flags)
 
     return ldaptypes.SR_SECURITY_DESCRIPTOR(raw)
 

@@ -53,18 +53,7 @@ class NXCModule:
         context.log.debug(f"Module options: {self.gpo_name=}, {self.fuzzy_search=}, {self.all_props=}, {self.download=}, {self.download_dest=}, {self.list_permissions=}")
 
     def on_login(self, context, connection):
-        gpo_ldap_map = query_ldap_gpos(
-            connection.host,
-            connection.domain,
-            connection.username,
-            connection.password,
-            connection.lmhash,
-            connection.nthash,
-            connection.aesKey,
-            connection.kdcHost,
-            connection.kerberos,
-            context.log,
-        )
+        gpo_ldap_map = query_ldap_gpos(connection, context.log)
 
         if gpo_ldap_map is not None:
             context.log.display(f"Queried {len(gpo_ldap_map)} GPOs via LDAP, enumerating SYSVOL via SMB")
@@ -91,17 +80,28 @@ class NXCModule:
                     if not match:
                         continue
 
-                gpos_found.append((gpo_guid, gpo_path, display_name, ldap_data))
+                gpo_info = {
+                    "guid": gpo_guid,
+                    "displayName": display_name,
+                    "sysvolPath": f"\\\\SYSVOL\\{gpo_path}",
+                }
+                if ldap_data:
+                    gpo_info["versionNumber"] = ldap_data["versionNumber"]
+                    gpo_info["whenCreated"] = parse_ldap_timestamp(ldap_data["whenCreated"])
+                    gpo_info["whenChanged"] = parse_ldap_timestamp(ldap_data["whenChanged"])
+                    gpo_info["gPCFileSysPath"] = ldap_data["gPCFileSysPath"]
+
+                gpos_found.append(gpo_info)
 
                 context.log.success(f"GPO Found: '{display_name}'")
                 context.log.highlight(f"Display Name: {display_name}")
                 context.log.highlight(f"GUID: {gpo_guid}")
-                context.log.highlight(f"GPO Path: \\\\SYSVOL\\{gpo_path}")
+                context.log.highlight(f"GPO Path: {gpo_info['sysvolPath']}")
 
                 if self.all_props and ldap_data:
-                    context.log.highlight(f"Version: {ldap_data['versionNumber']}")
-                    context.log.highlight(f"Created: {parse_ldap_timestamp(ldap_data['whenCreated'])}")
-                    context.log.highlight(f"Modified: {parse_ldap_timestamp(ldap_data['whenChanged'])}")
+                    context.log.highlight(f"Version: {gpo_info['versionNumber']}")
+                    context.log.highlight(f"Created: {gpo_info['whenCreated']}")
+                    context.log.highlight(f"Modified: {gpo_info['whenChanged']}")
 
                 if self.list_permissions:
                     self.get_folder_security_info(context, connection, gpo_guid, gpo_path)
@@ -121,51 +121,36 @@ class NXCModule:
         loot_dir = Path(NXC_PATH) / "modules" / "gpos" / connection.domain / connection.host
         loot_dir.mkdir(parents=True, exist_ok=True)
 
-        all_gpos_json = []
-
-        for gpo_guid, gpo_path, display_name, ldap_data in gpos_found:
-            gpo_dir = loot_dir / gpo_guid
+        for gpo in gpos_found:
+            gpo_dir = loot_dir / gpo["guid"]
             gpo_dir.mkdir(parents=True, exist_ok=True)
-
-            gpo_info = {
-                "guid": gpo_guid,
-                "displayName": display_name,
-                "sysvolPath": f"\\\\SYSVOL\\{gpo_path}",
-            }
-            if ldap_data:
-                gpo_info["versionNumber"] = ldap_data["versionNumber"]
-                gpo_info["whenCreated"] = parse_ldap_timestamp(ldap_data["whenCreated"])
-                gpo_info["whenChanged"] = parse_ldap_timestamp(ldap_data["whenChanged"])
-                gpo_info["gPCFileSysPath"] = ldap_data["gPCFileSysPath"]
-
-            all_gpos_json.append(gpo_info)
 
             json_path = gpo_dir / "info.json"
             with open(json_path, "w") as f:
-                json.dump(gpo_info, f, indent=4)
+                json.dump(gpo, f, indent=4)
 
             txt_path = gpo_dir / "info.txt"
             with open(txt_path, "w") as f:
-                f.write(f"Display Name: {display_name}\n")
-                f.write(f"GUID: {gpo_guid}\n")
-                f.write(f"SYSVOL Path: \\\\SYSVOL\\{gpo_path}\n")
-                if ldap_data:
-                    f.write(f"Version: {ldap_data['versionNumber']}\n")
-                    f.write(f"Created: {parse_ldap_timestamp(ldap_data['whenCreated'])}\n")
-                    f.write(f"Modified: {parse_ldap_timestamp(ldap_data['whenChanged'])}\n")
-                    f.write(f"gPCFileSysPath: {ldap_data['gPCFileSysPath']}\n")
+                f.write(f"Display Name: {gpo['displayName']}\n")
+                f.write(f"GUID: {gpo['guid']}\n")
+                f.write(f"SYSVOL Path: {gpo['sysvolPath']}\n")
+                if "versionNumber" in gpo:
+                    f.write(f"Version: {gpo['versionNumber']}\n")
+                    f.write(f"Created: {gpo['whenCreated']}\n")
+                    f.write(f"Modified: {gpo['whenChanged']}\n")
+                    f.write(f"gPCFileSysPath: {gpo['gPCFileSysPath']}\n")
 
         all_json_path = loot_dir / "gpos.json"
         with open(all_json_path, "w") as f:
-            json.dump(all_gpos_json, f, indent=4)
+            json.dump(gpos_found, f, indent=4)
 
         all_txt_path = loot_dir / "gpos.txt"
         with open(all_txt_path, "w") as f:
             f.write(f"GPOs enumerated from {connection.domain} ({connection.host})\n")
             f.write(f"Date: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n")
-            f.write(f"Total: {len(all_gpos_json)}\n")
+            f.write(f"Total: {len(gpos_found)}\n")
             f.write("=" * 60 + "\n\n")
-            for gpo in all_gpos_json:
+            for gpo in gpos_found:
                 f.write(f"Display Name: {gpo['displayName']}\n")
                 f.write(f"GUID: {gpo['guid']}\n")
                 f.write(f"SYSVOL Path: {gpo['sysvolPath']}\n")
@@ -203,11 +188,8 @@ class NXCModule:
         """Download a GPO from the SYSVOL share using the appropriate method"""
         context.log.debug(f"Downloading GPO {guid} from {sysvol_path} to {dest_folder}")
 
-        original_share = smb_conn.args.share
-
         try:
-            smb_conn.args.share = "SYSVOL"
-            smb_conn.download_folder(sysvol_path, dest_folder, recursive=True)
+            smb_conn.download_folder(sysvol_path, dest_folder, recursive=True, silent=True, share="SYSVOL")
             context.log.success(f"GPO {guid} downloaded to {dest_folder}")
         except Exception as e:
             context.log.fail(f"Error downloading GPO {guid}: {e}")
@@ -219,8 +201,6 @@ class NXCModule:
 
             context.log.highlight("To manually download this GPO, use the following command:")
             context.log.highlight(f"nxc smb {smb_conn.host} -u '{smb_conn.username}' -p '{process_secret(smb_conn.password)}' --share SYSVOL --get-folder '{sysvol_path}' '{dest_folder}' --recursive")
-        finally:
-            smb_conn.args.share = original_share
 
     def get_folder_security_info(self, context, connection, gpo_guid, gpo_path):
         """Get security information for a GPO folder and analyze permissions."""

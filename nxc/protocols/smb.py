@@ -2166,8 +2166,8 @@ class smb(connection):
             self.logger.debug(f"Other error when attempting to download file {remote_path}: {e}")
             return False
 
-    def get_file_single(self, remote_path, download_path, silent=False):
-        share_name = self.args.share
+    def get_file_single(self, remote_path, download_path, silent=False, share=None):
+        share_name = share or self.args.share
         if self.args.append_host:
             download_path = sanitize_path_component(f"{self.hostname}-{remote_path}")
         if not silent:
@@ -2189,14 +2189,15 @@ class smb(connection):
         for src, dest in self.args.get_file:
             self.get_file_single(src, dest)
 
-    def download_folder(self, folder, dest, recursive=False, silent=False, base_dir=None, ignore_empty=False):
+    def download_folder(self, folder, dest, recursive=False, silent=False, base_dir=None, ignore_empty=False, share=None):
+        share = share or self.args.share
         folder = ntpath.normpath(folder)
         self.logger.debug(f"Downloading folder with args: {folder}, {dest}, Recursive: {recursive}, Silent: {silent}, Base dir: {base_dir}, Ignore empty: {ignore_empty}")
         base_folder = os.path.basename(folder)
         self.logger.debug(f"Base folder: {base_folder}")
 
         try:
-            items = self.conn.listPath(self.args.share, ntpath.join(folder, "*"))
+            items = self.conn.listPath(share, ntpath.join(folder, "*"))
         except SessionError as e:
             self.logger.error(f"Error listing folder '{folder}': {e}")
             return
@@ -2234,7 +2235,7 @@ class smb(connection):
 
             if item.is_directory() and recursive:
                 self.logger.debug(f"Found new directory to parse: {dir_path!r}")
-                self.download_folder(dir_path, dest, recursive, silent, base_dir or folder, ignore_empty)
+                self.download_folder(dir_path, dest, recursive, silent, base_dir or folder, ignore_empty, share)
             elif not item.is_directory():
                 remote_file_path = ntpath.join(folder, remote_item_name)
                 local_file_path = os.path.join(local_folder_path, item_name)
@@ -2246,7 +2247,7 @@ class smb(connection):
                 self.logger.debug(f"{dest=} {remote_file_path=} {relative_path=} {local_folder_path=} {local_file_path=}")
 
                 try:
-                    self.get_file_single(remote_file_path, local_file_path, silent)
+                    self.get_file_single(remote_file_path, local_file_path, silent, share)
                 except FileNotFoundError:
                     self.logger.fail(f"Error downloading file '{remote_file_path!r}' due to file not found (probably a race condition between listing and downloading)")
 
