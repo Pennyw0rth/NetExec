@@ -155,7 +155,6 @@ class smb(connection):
         self.protocol = "SMB"
         self.is_guest = None
         self.isdc = None
-        self.tgt = None
         self.tgs = None
 
         self._dpapi_triage = None
@@ -422,7 +421,9 @@ class smb(connection):
             if self.args.generate_st:
                 try:
                     creds = self.conn.getCredentials()
-                    self.tgt, self.tgs = creds[6], creds[7]
+                    self.tgs = creds[7]
+                    if not self.certificate_auth:  # pfx_auth() already stored the PKINIT TGT with its reply key
+                        self.tgt = creds[6]
                 except Exception as e:
                     self.logger.fail(f"Could not retrieve credentials for --generate-st: {e}")
                     return False
@@ -770,22 +771,24 @@ class smb(connection):
         self.logger.success(f"Saved ST to {st_file}")
 
     def generate_tgt(self):
-        self.logger.info(f"Attempting to get TGT for {self.username}@{self.domain}")
-        userName = Principal(self.username, type=constants.PrincipalNameType.NT_PRINCIPAL.value)
-
         try:
-            tgt, cipher, oldSessionKey, sessionKey = getKerberosTGT(
-                clientName=userName,
-                password=self.password,
-                domain=self.domain.upper(),
-                lmhash=binascii.unhexlify(self.lmhash) if self.lmhash else "",
-                nthash=binascii.unhexlify(self.nthash) if self.nthash else "",
-                aesKey=self.aesKey,
-                kdcHost=self.kdcHost
-            )
-
-            self.logger.debug(f"TGT successfully obtained for {self.username}@{self.domain}")
-            self.logger.debug(f"Using cipher: {cipher}")
+            if self.tgt and "oldSessionKey" in self.tgt:  # Only an AS-REP with its reply key can be saved, impacket does not return that key
+                self.logger.debug("Reusing TGT obtained during login")
+                tgt, oldSessionKey, sessionKey = self.tgt["KDC_REP"], self.tgt["oldSessionKey"], self.tgt["sessionKey"]
+            else:
+                self.logger.info(f"Attempting to get TGT for {self.username}@{self.domain}")
+                userName = Principal(self.username, type=constants.PrincipalNameType.NT_PRINCIPAL.value)
+                tgt, cipher, oldSessionKey, sessionKey = getKerberosTGT(
+                    clientName=userName,
+                    password=self.password,
+                    domain=self.domain.upper(),
+                    lmhash=binascii.unhexlify(self.lmhash) if self.lmhash else "",
+                    nthash=binascii.unhexlify(self.nthash) if self.nthash else "",
+                    aesKey=self.aesKey,
+                    kdcHost=self.kdcHost
+                )
+                self.logger.debug(f"TGT successfully obtained for {self.username}@{self.domain}")
+                self.logger.debug(f"Using cipher: {cipher}")
 
             ccache = CCache()
             ccache.fromTGT(tgt, oldSessionKey, sessionKey)
