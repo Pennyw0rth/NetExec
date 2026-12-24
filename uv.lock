@@ -6,9 +6,6 @@ requires-python = ">=3.11, <4.0"
 exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P1D"
 
-[options.exclude-newer-package]
-nls-runtime-nxc = "2026-12-21T18:00:00Z"
-
 [[package]]
 name = "aardwolf"
 version = "0.2.17"

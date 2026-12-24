@@ -96,8 +96,6 @@ dev = [
 # malicious or compromised releases before they are selected during resolution.
 [tool.uv]
 exclude-newer = "1 day"
-# Temporary: nls-runtime-nxc 3.12.8 was published 2026-12-21, remove once it is older than 1 day
-exclude-newer-package = { nls-runtime-nxc = "2026-12-21T18:00:00Z" }
 
 [tool.ruff]
 preview = true
