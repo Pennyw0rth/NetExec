@@ -7,8 +7,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from impacket.dcerpc.v5.rpcrt import DCERPCException
+from impacket.smbconnection import SessionError
+
 from nxc.helpers import ldap as ldap_helper
 from nxc.helpers import smb as smb_helper
+from nxc.modules import gpos
 
 
 @pytest.fixture(scope="module")
@@ -27,6 +31,7 @@ def make_connection(**overrides):
         "host": "10.0.0.1",
         "remoteName": "dc01.corp.local",
         "domain": "corp.local",
+        "targetDomain": "corp.local",
         "username": "user",
         "password": "pass",
         "lmhash": "",
@@ -79,11 +84,16 @@ def test_query_ldap_gpos_maps_results_by_guid():
         "whenCreated": "20240603160917.0Z",
         "whenChanged": "20240604160917.0Z",
     }]
-    with patch.object(ldap_helper, "connect_to_ldap") as connect, patch.object(ldap_helper, "parse_result_attributes", return_value=entries):
-        gpo_map = ldap_helper.query_ldap_gpos(make_connection(), MagicMock())
+    root_dse = [{"defaultNamingContext": "DC=corp,DC=local"}]
+    # The credential domain is not the domain of the target, so the base DN must come from the root DSE
+    connection = make_connection(domain="OTHER")
+    with patch.object(ldap_helper, "connect_to_ldap") as connect, patch.object(ldap_helper, "parse_result_attributes", side_effect=[root_dse, entries]):
+        gpo_map = ldap_helper.query_ldap_gpos(connection, MagicMock())
     assert gpo_map is not None
-    connect.return_value.search.assert_called_once()
-    assert connect.return_value.search.call_args.kwargs["searchBase"] == "CN=Policies,CN=System,DC=corp,DC=local"
+    search = connect.return_value.search
+    assert search.call_count == 2
+    assert search.call_args.kwargs["searchBase"] == "CN=Policies,CN=System,DC=corp,DC=local"
+    assert len(search.call_args.kwargs["searchControls"]) == 1
     assert gpo_map["{31B2F340-016D-11D2-945F-00C04FB984F9}"]["displayName"] == "Default Domain Policy"
     assert gpo_map["{31B2F340-016D-11D2-945F-00C04FB984F9}"]["versionNumber"] == "3"
 
@@ -147,3 +157,105 @@ def test_download_folder_defaults_to_share_from_arguments(smb_class, tmp_path):
     instance.download_folder("corp.local\\Policies\\{GUID}", str(tmp_path), silent=True)
     assert instance.conn.listPath.call_args.args[0] == "C$"
     assert instance.conn.getFile.call_args.args[0] == "C$"
+
+
+def test_download_folder_returns_true_when_all_files_are_downloaded(smb_class, tmp_path):
+    instance = make_smb_instance(smb_class)
+    assert instance.download_folder("corp.local\\Policies\\{GUID}", str(tmp_path), silent=True, share="SYSVOL") is True
+
+
+def test_download_folder_returns_false_when_a_file_fails(smb_class, tmp_path):
+    instance = make_smb_instance(smb_class)
+    instance.conn.getFile.side_effect = Exception("STATUS_ACCESS_DENIED")
+    assert instance.download_folder("corp.local\\Policies\\{GUID}", str(tmp_path), silent=True, share="SYSVOL") is False
+    instance.logger.fail.assert_not_called()
+
+
+def test_download_folder_returns_false_when_listing_fails(smb_class, tmp_path):
+    instance = make_smb_instance(smb_class)
+    instance.conn.listPath.side_effect = SessionError(0xC0000022)
+    assert instance.download_folder("corp.local\\Policies\\{GUID}", str(tmp_path), silent=True, share="SYSVOL") is False
+
+
+GPO_GUIDS = ["{31B2F340-016D-11D2-945F-00C04FB984F9}", "{6AC1786C-016F-11D2-945F-00C04FB984F9}"]
+
+
+def make_gpos_run(tmp_path, options, **connection_overrides):
+    """Return a configured gpos module, a context and a connection that lists two GPO folders on SYSVOL."""
+    items = []
+    for name in GPO_GUIDS:
+        item = MagicMock()
+        item.get_longname.return_value = name
+        item.is_directory.return_value = True
+        items.append(item)
+    connection = make_connection(conn=MagicMock(), download_folder=MagicMock(return_value=True), **connection_overrides)
+    connection.conn.listPath.return_value = items
+    context = MagicMock()
+    module = gpos.NXCModule()
+    module.options(context, {"DEST": str(tmp_path / "dest"), **options})
+    return module, context, connection
+
+
+def run_gpos(tmp_path, module, context, connection):
+    with patch.object(gpos, "query_ldap_gpos", return_value=None), patch.object(gpos, "NXC_PATH", str(tmp_path / "nxc")):
+        module.on_login(context, connection)
+
+
+def test_gpos_uses_target_domain_and_separates_downloads_by_domain(tmp_path):
+    module, context, connection = make_gpos_run(tmp_path, {}, domain="OTHER")
+    run_gpos(tmp_path, module, context, connection)
+    assert connection.conn.listPath.call_args.args == ("SYSVOL", "corp.local\\Policies\\*")
+    first_call = connection.download_folder.call_args_list[0]
+    assert first_call.args == (f"corp.local\\Policies\\{GPO_GUIDS[0]}", tmp_path / "dest" / "corp.local" / GPO_GUIDS[0])
+    assert first_call.kwargs == {"recursive": True, "silent": True, "share": "SYSVOL"}
+    assert (tmp_path / "nxc" / "modules" / "gpos" / "corp.local" / "10.0.0.1" / "gpos.json").is_file()
+
+
+def test_gpos_reports_incomplete_download(tmp_path):
+    module, context, connection = make_gpos_run(tmp_path, {})
+    connection.download_folder.side_effect = [False, True]
+    run_gpos(tmp_path, module, context, connection)
+    assert context.log.fail.call_count == 1
+    assert GPO_GUIDS[0] in context.log.fail.call_args.args[0]
+    success_messages = [call.args[0] for call in context.log.success.call_args_list]
+    assert not any(GPO_GUIDS[0] in message and "downloaded" in message for message in success_messages)
+    assert any(GPO_GUIDS[1] in message and "downloaded" in message for message in success_messages)
+
+
+def test_gpos_stops_when_sysvol_cannot_be_listed(tmp_path):
+    module, context, connection = make_gpos_run(tmp_path, {})
+    connection.conn.listPath.side_effect = SessionError(0xC00000CC)
+    with patch.object(gpos, "query_ldap_gpos") as query:
+        module.on_login(context, connection)
+    context.log.fail.assert_called_once()
+    query.assert_not_called()
+    connection.download_folder.assert_not_called()
+
+
+def test_gpos_permission_error_on_one_gpo_does_not_stop_the_others(tmp_path):
+    module, context, connection = make_gpos_run(tmp_path, {"LIST_PERMISSIONS": "True", "DOWNLOAD": "False"})
+    parsed = {"owner": {"sid": "", "name": ""}, "group": {"sid": "", "name": ""}, "aces": []}
+    with (
+        patch.object(gpos, "LSAQuery") as lsa_class,
+        patch.object(gpos, "get_share_security_descriptor", side_effect=[DCERPCException("rpc_s_access_denied"), MagicMock()]) as get_descriptor,
+        patch.object(gpos, "parse_dacl_aces", return_value=parsed) as parse,
+    ):
+        run_gpos(tmp_path, module, context, connection)
+    lsa_class.assert_called_once()
+    lsa_class.return_value.dce.disconnect.assert_called_once()
+    assert get_descriptor.call_count == 2
+    parse.assert_called_once()
+    assert context.log.fail.call_count == 1
+    assert GPO_GUIDS[0] in context.log.fail.call_args.args[0]
+    assert context.log.success.call_args.args[0] == "GPOs Found: 2"
+
+
+def test_gpos_sanitizes_server_supplied_domain_in_local_paths(tmp_path):
+    module, context, connection = make_gpos_run(tmp_path, {}, targetDomain="..\\../../evil")
+    run_gpos(tmp_path, module, context, connection)
+    # The remote path keeps the name the server reported, the local paths must stay in their base folders
+    assert connection.conn.listPath.call_args.args == ("SYSVOL", "..\\../../evil\\Policies\\*")
+    download_dest = connection.download_folder.call_args_list[0].args[1]
+    assert download_dest == tmp_path / "dest" / ".._.._.._evil" / GPO_GUIDS[0]
+    assert (tmp_path / "nxc" / "modules" / "gpos" / ".._.._.._evil" / "10.0.0.1" / "gpos.json").is_file()
+    assert not (tmp_path / "evil").exists()

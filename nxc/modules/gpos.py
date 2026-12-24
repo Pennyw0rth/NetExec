@@ -1,13 +1,14 @@
 import json
 import ntpath
 import re
-import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from impacket.dcerpc.v5.lsat import DCERPCSessionError
-from nxc.config import process_secret
+from impacket.dcerpc.v5.rpcrt import DCERPCException
+from impacket.smbconnection import SessionError
 from nxc.helpers.misc import CATEGORY
 from nxc.helpers.ldap import parse_ldap_timestamp, query_ldap_gpos
+from nxc.helpers.path import sanitize_path_component
 from nxc.helpers.smb import get_share_security_descriptor, parse_dacl_aces
 from nxc.paths import NXC_PATH
 from nxc.protocols.smb.samrfunc import LSAQuery
@@ -26,8 +27,6 @@ class NXCModule:
     category = CATEGORY.ENUMERATION
 
     def __init__(self):
-        self.context = None
-        self.module_options = None
         self.gpo_name = None
         self.fuzzy_search = False
         self.all_props = False
@@ -38,7 +37,7 @@ class NXCModule:
     def options(self, context, module_options):
         """
         NAME        Name of the GPO (default retrieve all GPOs)
-        FUZZY       Fuzzy search for name of GPOs (using wildcards)
+        FUZZY       Match GPOs with a name that contains NAME (default is an exact match)
         ALL_PROPS   Retrieve all properties of the GPO (default is name, guid, and sysfile path)
         DOWNLOAD    Download the GPOs to the local machine (default is True)
         DEST        Destination folder for downloaded GPOs (default is "Retrieved_GPOs")
@@ -53,6 +52,16 @@ class NXCModule:
         context.log.debug(f"Module options: {self.gpo_name=}, {self.fuzzy_search=}, {self.all_props=}, {self.download=}, {self.download_dest=}, {self.list_permissions=}")
 
     def on_login(self, context, connection):
+        # The credential domain (connection.domain) can differ from the domain of the target
+        domain = connection.targetDomain
+
+        try:
+            policies = connection.conn.listPath("SYSVOL", f"{domain}\\Policies\\*")
+        except SessionError as e:
+            context.log.fail(f"Could not list '{domain}\\Policies' on the SYSVOL share (is the target a domain controller?): {e}")
+            return
+        context.log.debug(f"Found policies path: {domain}\\Policies")
+
         gpo_ldap_map = query_ldap_gpos(connection, context.log)
 
         if gpo_ldap_map is not None:
@@ -60,8 +69,12 @@ class NXCModule:
         else:
             context.log.display("LDAP query failed, falling back to SMB-only (names may show as 'Unknown')")
 
-        policies = connection.conn.listPath("SYSVOL", f"{connection.domain}\\Policies\\*")
-        context.log.debug(f"Found policies path: {connection.domain}\\Policies")
+        lsa_query = None
+        if self.list_permissions:
+            try:
+                lsa_query = LSAQuery(connection=connection, logger=context.log)
+            except (DCERPCException, SessionError) as e:
+                context.log.fail(f"Could not open the LSA policy to resolve SIDs, permissions are not listed: {e}")
 
         gpos_found = []
 
@@ -70,7 +83,7 @@ class NXCModule:
             context.log.debug(f"Item: {item}, Item name: {item_name}")
             if item_name not in [".", ".."] and item.is_directory() and GUID_PATTERN.match(item_name):
                 gpo_guid = item_name
-                gpo_path = ntpath.join(f"{connection.domain}", "Policies", f"{gpo_guid}")
+                gpo_path = ntpath.join(domain, "Policies", gpo_guid)
 
                 ldap_data = gpo_ldap_map.get(gpo_guid.upper()) if gpo_ldap_map else None
                 display_name = ldap_data["displayName"] if ldap_data else self.get_gpo_display_name_from_sysvol(context, connection, gpo_path)
@@ -103,13 +116,16 @@ class NXCModule:
                     context.log.highlight(f"Created: {gpo_info['whenCreated']}")
                     context.log.highlight(f"Modified: {gpo_info['whenChanged']}")
 
-                if self.list_permissions:
-                    self.get_folder_security_info(context, connection, gpo_guid, gpo_path)
+                if lsa_query:
+                    self.get_folder_security_info(context, connection, lsa_query, gpo_guid, gpo_path)
 
                 if self.download:
                     context.log.display(f"Downloading GPO {gpo_guid} from SYSVOL share")
-                    gpo_dest = Path(self.download_dest) / gpo_guid
+                    gpo_dest = Path(self.download_dest) / sanitize_path_component(domain) / gpo_guid
                     self.download_gpo(context, connection, gpo_path, gpo_dest, gpo_guid)
+
+        if lsa_query and lsa_query.dce:
+            lsa_query.dce.disconnect()
 
         context.log.success(f"GPOs Found: {len(gpos_found)}")
 
@@ -118,7 +134,7 @@ class NXCModule:
 
     def save_gpo_loot(self, context, connection, gpos_found):
         """Save GPO information to the NXC loot directory in text and JSON format."""
-        loot_dir = Path(NXC_PATH) / "modules" / "gpos" / connection.domain / connection.host
+        loot_dir = Path(NXC_PATH) / "modules" / "gpos" / sanitize_path_component(connection.targetDomain) / connection.host
         loot_dir.mkdir(parents=True, exist_ok=True)
 
         for gpo in gpos_found:
@@ -146,7 +162,7 @@ class NXCModule:
 
         all_txt_path = loot_dir / "gpos.txt"
         with open(all_txt_path, "w") as f:
-            f.write(f"GPOs enumerated from {connection.domain} ({connection.host})\n")
+            f.write(f"GPOs enumerated from {connection.targetDomain} ({connection.host})\n")
             f.write(f"Date: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n")
             f.write(f"Total: {len(gpos_found)}\n")
             f.write("=" * 60 + "\n\n")
@@ -182,38 +198,27 @@ class NXCModule:
             return "Unknown"
         except Exception as e:
             context.log.debug(f"Could not read GPO display name: {e}")
-            return ntpath.basename(gpo_path)
+            return "Unknown"
 
     def download_gpo(self, context, smb_conn, sysvol_path, dest_folder, guid):
         """Download a GPO from the SYSVOL share using the appropriate method"""
         context.log.debug(f"Downloading GPO {guid} from {sysvol_path} to {dest_folder}")
 
-        try:
-            smb_conn.download_folder(sysvol_path, dest_folder, recursive=True, silent=True, share="SYSVOL")
+        if smb_conn.download_folder(sysvol_path, dest_folder, recursive=True, silent=True, share="SYSVOL"):
             context.log.success(f"GPO {guid} downloaded to {dest_folder}")
-        except Exception as e:
-            context.log.fail(f"Error downloading GPO {guid}: {e}")
-            if Path(dest_folder).exists():
-                try:
-                    shutil.rmtree(dest_folder)
-                except Exception as cleanup_error:
-                    context.log.debug(f"Error cleaning up directory: {cleanup_error}")
+        else:
+            context.log.fail(f"GPO {guid} was not downloaded completely to {dest_folder}, use --debug to see the items that failed")
 
-            context.log.highlight("To manually download this GPO, use the following command:")
-            context.log.highlight(f"nxc smb {smb_conn.host} -u '{smb_conn.username}' -p '{process_secret(smb_conn.password)}' --share SYSVOL --get-folder '{sysvol_path}' '{dest_folder}' --recursive")
-
-    def get_folder_security_info(self, context, connection, gpo_guid, gpo_path):
+    def get_folder_security_info(self, context, connection, lsa_query, gpo_guid, gpo_path):
         """Get security information for a GPO folder and analyze permissions."""
         context.log.debug(f"Getting security info for GPO path: {gpo_path}")
 
-        sd = get_share_security_descriptor(connection, "SYSVOL", gpo_path)
-        context.log.success("Retrieved security information")
-
         try:
-            lsa_query = LSAQuery(connection=connection, logger=context.log)
-        except Exception as lsa_error:
-            context.log.debug(f"Error creating LSAQuery: {lsa_error}")
+            sd = get_share_security_descriptor(connection, "SYSVOL", gpo_path)
+        except (DCERPCException, SessionError) as e:
+            context.log.fail(f"Could not get the security descriptor of GPO {gpo_guid}: {e}")
             return
+        context.log.success("Retrieved security information")
 
         def resolve_sid(sid):
             try:
@@ -223,8 +228,6 @@ class NXCModule:
                 return "Unknown (potentially deleted user)"
 
         parsed = parse_dacl_aces(sd, sid_resolver=resolve_sid)
-        if not parsed:
-            return
 
         context.log.highlight(f"Security Descriptor for GPO {gpo_guid}:")
 

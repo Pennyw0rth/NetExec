@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from impacket.ldap import ldap as ldap_impacket
+from impacket.ldap import ldapasn1 as ldapasn1_impacket
 from nxc.logger import nxc_logger
 from nxc.parsers.ldap_results import parse_result_attributes
 
@@ -59,13 +60,14 @@ def query_ldap_gpos(connection, logger):
     This function is standalone so it can be reused by other modules
     (e.g., a future list_gpos LDAP module)
     """
-    base_dn = ",".join(f"DC={part}" for part in connection.domain.split("."))
     search_filter = "(objectClass=groupPolicyContainer)"
     attributes = ["cn", "displayName", "gPCFileSysPath", "versionNumber", "whenCreated", "whenChanged"]
 
     try:
         logger.debug(f"Connecting to LDAP at ldap://{connection.remoteName} for GPO metadata")
-        ldap_connection = connect_to_ldap(connection, base_dn)
+        ldap_connection = connect_to_ldap(connection)
+        root_dse = ldap_connection.search(scope=ldapasn1_impacket.Scope("baseObject"), attributes=["defaultNamingContext"], sizeLimit=0)
+        base_dn = parse_result_attributes(root_dse)[0]["defaultNamingContext"]
 
         search_base = f"CN=Policies,CN=System,{base_dn}"
         logger.debug(f"Searching LDAP: base={search_base}, filter={search_filter}")
@@ -74,6 +76,7 @@ def query_ldap_gpos(connection, logger):
             attributes=attributes,
             searchBase=search_base,
             sizeLimit=0,
+            searchControls=[ldapasn1_impacket.SimplePagedResultsControl(criticality=True, size=1000)],
         )
 
         gpo_map = {}
