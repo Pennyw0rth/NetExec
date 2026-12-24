@@ -42,7 +42,6 @@ from impacket.dcerpc.v5.samr import SID_NAME_USE
 from impacket.dcerpc.v5.dtypes import MAXIMUM_ALLOWED
 from impacket.krb5.ccache import CCache
 from impacket.krb5.kerberosv5 import SessionKeyDecryptionError, getKerberosTGT, getKerberosTGS, KerberosError
-from impacket.krb5.pkinit import getKerberosTGTPKINIT
 from impacket.krb5.types import KerberosException, Principal
 from impacket.krb5 import constants
 from impacket.dcerpc.v5.dtypes import NULL
@@ -71,7 +70,6 @@ from nxc.connection import connection, sem, requires_admin
 from nxc.helpers.rpc import dcom_FirewallChecker
 from nxc.helpers.misc import gen_random_string, validate_ntlm
 from nxc.helpers.klist import Klist
-from nxc.helpers.pfx import pkinit_credentials
 from nxc.logger import NXCAdapter
 from nxc.paths import NXC_PATH
 from nxc.protocols.smb.kerberos import kerberos_login_with_S4U, kerberos_altservice, get_realm_from_ticket
@@ -772,13 +770,13 @@ class smb(connection):
         self.logger.success(f"Saved ST to {st_file}")
 
     def generate_tgt(self):
-        self.logger.info(f"Attempting to get TGT for {self.username}@{self.domain}")
-        userName = Principal(self.username, type=constants.PrincipalNameType.NT_PRINCIPAL.value)
-
+        tgt_file = f"{self.args.generate_tgt.removesuffix('.ccache')}.ccache"
         try:
-            if self.certificate_auth:  # No password or key to send in the AS-REQ, do a new PKINIT exchange with the certificate
-                tgt, cipher, oldSessionKey, sessionKey = getKerberosTGTPKINIT(userName, self.domain, pkinit_credentials(self.args), kdcHost=self.kdcHost)
+            if self.use_kcache:  # The TGT is already in the ccache (--use-kcache or certificate auth), an AS-REQ without a secret would fail
+                CCache.loadFile(os.environ["KRB5CCNAME"]).saveFile(tgt_file)
             else:
+                self.logger.info(f"Attempting to get TGT for {self.username}@{self.domain}")
+                userName = Principal(self.username, type=constants.PrincipalNameType.NT_PRINCIPAL.value)
                 tgt, cipher, oldSessionKey, sessionKey = getKerberosTGT(
                     clientName=userName,
                     password=self.password,
@@ -789,13 +787,12 @@ class smb(connection):
                     kdcHost=self.kdcHost
                 )
 
-            self.logger.debug(f"TGT successfully obtained for {self.username}@{self.domain}")
-            self.logger.debug(f"Using cipher: {cipher}")
+                self.logger.debug(f"TGT successfully obtained for {self.username}@{self.domain}")
+                self.logger.debug(f"Using cipher: {cipher}")
 
-            ccache = CCache()
-            ccache.fromTGT(tgt, oldSessionKey, sessionKey)
-            tgt_file = f"{self.args.generate_tgt.removesuffix('.ccache')}.ccache"
-            ccache.saveFile(tgt_file)
+                ccache = CCache()
+                ccache.fromTGT(tgt, oldSessionKey, sessionKey)
+                ccache.saveFile(tgt_file)
 
             self.logger.success(f"TGT saved to: {tgt_file}")
             self.logger.success(f"Run the following command to use the TGT: export KRB5CCNAME={tgt_file}")
