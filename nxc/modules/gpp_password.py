@@ -67,6 +67,7 @@ class NXCModule:
                     props = attr.attrib
 
                     if "cpassword" in props:
+                        username = ""
                         for user_tag in [
                             "userName",
                             "accountName",
