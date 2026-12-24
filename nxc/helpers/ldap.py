@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from impacket.ldap import ldap as ldap_impacket
 from impacket.ldap import ldapasn1 as ldapasn1_impacket
 
@@ -12,7 +12,7 @@ def parse_ldap_timestamp(ts):
         return ""
     try:
         cleaned = ts.replace(".0Z", "").replace("Z", "")
-        dt = datetime.strptime(cleaned, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+        dt = datetime.strptime(cleaned, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
         return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
     except (ValueError, TypeError):
         return ts

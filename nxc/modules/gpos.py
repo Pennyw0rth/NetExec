@@ -2,7 +2,7 @@ import json
 import ntpath
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from impacket.dcerpc.v5.lsat import DCERPCSessionError
 from nxc.config import process_secret
@@ -162,7 +162,7 @@ class NXCModule:
         all_txt_path = loot_dir / "gpos.txt"
         with open(all_txt_path, "w") as f:
             f.write(f"GPOs enumerated from {connection.domain} ({connection.host})\n")
-            f.write(f"Date: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n")
+            f.write(f"Date: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}\n")
             f.write(f"Total: {len(all_gpos_json)}\n")
             f.write("=" * 60 + "\n\n")
             for gpo in all_gpos_json:

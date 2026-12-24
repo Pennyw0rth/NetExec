@@ -3,7 +3,7 @@ import threading
 import warnings
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, ForeignKeyConstraint, Integer, PrimaryKeyConstraint, String, UniqueConstraint, func, select, delete
+from sqlalchemy import Boolean, Column, ForeignKeyConstraint, Integer, PrimaryKeyConstraint, String, UniqueConstraint, func, select, delete, and_, or_
 from sqlalchemy.dialects.sqlite import Insert  # used for upsert
 from sqlalchemy.exc import (
     SAWarning
@@ -142,6 +142,7 @@ class database(BaseDB):
         remark = Column(String)
         read = Column(Boolean)
         write = Column(Boolean)
+        type = Column(String)
 
         __table_args__ = (
             PrimaryKeyConstraint("id"),
@@ -428,6 +429,20 @@ class database(BaseDB):
 
         return self.db_execute(q).all()
 
+    def get_credentials_for_users(self, usernames: list[str], cred_type: str | None = None):
+        """Return credentials for a list of users from the database."""
+        if cred_type:
+            q = select(self.UsersTable).filter(
+                self.UsersTable.c.credtype == cred_type,
+                and_(or_(*[self.UsersTable.c.username.like(f"%{name.lower()}%") for name in usernames]))
+            )
+        else:
+            q = select(self.UsersTable).filter(
+                or_(*[self.UsersTable.c.username.like(f"%{name.lower()}%") for name in usernames])
+            )
+
+        return self.db_execute(q).all()
+
     def get_credential(self, cred_type, domain, username, password):
         q = select(self.UsersTable).filter(
             self.UsersTable.c.domain == domain,
@@ -641,19 +656,19 @@ class database(BaseDB):
         nxc_logger.debug(f"is_share_valid(shareID={share_id}) => {len(results) > 0}")
         return len(results) > 0
 
-    def add_share(self, host_id, user_id, name, remark, read, write):
-        share_data = {
-            "hostid": host_id,
-            "userid": user_id,
-            "name": name,
-            "remark": remark,
-            "read": read,
-            "write": write,
-        }
+    def add_share(self, host_id, user_id, name, remark, read, write, share_type):
         self.db_execute(
-            Insert(self.SharesTable).on_conflict_do_nothing(),  # .returning(self.SharesTable.c.id),
-            share_data,
-        )  # .scalar_one()
+            Insert(self.SharesTable).on_conflict_do_update(index_elements=["hostid", "userid", "name"], set_={"remark": remark, "read": read, "write": write, "type": share_type}),
+            {
+                "hostid": host_id,
+                "userid": user_id,
+                "name": name,
+                "remark": remark,
+                "read": read,
+                "write": write,
+                "type": share_type,
+            },
+        )
 
     def get_shares(self, filter_term=None):
         if self.is_share_valid(filter_term):
@@ -725,13 +740,13 @@ class database(BaseDB):
 
     def is_dpapi_secret_valid(self, dpapi_secret_id):
         """
-        Check if this group ID is valid.
+        Check if this DPAPI secret ID is valid.
         :dpapi_secret_id is a primary id
         """
         q = select(self.DpapiSecretsTable).filter(func.lower(self.DpapiSecretsTable.c.id) == dpapi_secret_id)
         results = self.db_execute(q).first()
         valid = results is not None
-        nxc_logger.debug(f"is_dpapi_secret_valid(groupID={dpapi_secret_id}) => {valid}")
+        nxc_logger.debug(f"is_dpapi_secret_valid(dpapi_secret_id={dpapi_secret_id}) => {valid}")
         return valid
 
     def add_dpapi_secrets(
