@@ -773,7 +773,11 @@ class smb(connection):
         tgt_file = f"{self.args.generate_tgt.removesuffix('.ccache')}.ccache"
         try:
             if self.use_kcache:  # The TGT is already in the ccache (--use-kcache or certificate auth), an AS-REQ without a secret would fail
-                CCache.loadFile(os.environ["KRB5CCNAME"]).saveFile(tgt_file)
+                ccache = CCache.loadFile(os.environ["KRB5CCNAME"])
+                if not any(cred["server"].prettyPrint().startswith(b"krbtgt/") for cred in ccache.credentials):
+                    self.logger.fail("No TGT found in the ccache")
+                    return
+                ccache.saveFile(tgt_file)
             else:
                 self.logger.info(f"Attempting to get TGT for {self.username}@{self.domain}")
                 userName = Principal(self.username, type=constants.PrincipalNameType.NT_PRINCIPAL.value)
