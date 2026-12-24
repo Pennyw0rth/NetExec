@@ -155,7 +155,6 @@ class smb(connection):
         self.protocol = "SMB"
         self.is_guest = None
         self.isdc = None
-        self.tgt = None
         self.tgs = None
 
         self._dpapi_triage = None
@@ -422,7 +421,9 @@ class smb(connection):
             if self.args.generate_st:
                 try:
                     creds = self.conn.getCredentials()
-                    self.tgt, self.tgs = creds[6], creds[7]
+                    self.tgs = creds[7]
+                    if not self.certificate_auth:  # pfx_auth() already stored the PKINIT TGT with its reply key
+                        self.tgt = creds[6]
                 except Exception as e:
                     self.logger.fail(f"Could not retrieve credentials for --generate-st: {e}")
                     return False
@@ -770,14 +771,10 @@ class smb(connection):
         self.logger.success(f"Saved ST to {st_file}")
 
     def generate_tgt(self):
-        tgt_file = f"{self.args.generate_tgt.removesuffix('.ccache')}.ccache"
         try:
-            if self.use_kcache:  # The TGT is already in the ccache (--use-kcache or certificate auth), an AS-REQ without a secret would fail
-                ccache = CCache.loadFile(os.environ["KRB5CCNAME"])
-                if not any(cred["server"].prettyPrint().startswith(b"krbtgt/") for cred in ccache.credentials):
-                    self.logger.fail("No TGT found in the ccache")
-                    return
-                ccache.saveFile(tgt_file)
+            if self.tgt and "oldSessionKey" in self.tgt:  # Only an AS-REP with its reply key can be saved, impacket does not return that key
+                self.logger.debug("Reusing TGT obtained during login")
+                tgt, oldSessionKey, sessionKey = self.tgt["KDC_REP"], self.tgt["oldSessionKey"], self.tgt["sessionKey"]
             else:
                 self.logger.info(f"Attempting to get TGT for {self.username}@{self.domain}")
                 userName = Principal(self.username, type=constants.PrincipalNameType.NT_PRINCIPAL.value)
@@ -790,13 +787,13 @@ class smb(connection):
                     aesKey=self.aesKey,
                     kdcHost=self.kdcHost
                 )
-
                 self.logger.debug(f"TGT successfully obtained for {self.username}@{self.domain}")
                 self.logger.debug(f"Using cipher: {cipher}")
 
-                ccache = CCache()
-                ccache.fromTGT(tgt, oldSessionKey, sessionKey)
-                ccache.saveFile(tgt_file)
+            ccache = CCache()
+            ccache.fromTGT(tgt, oldSessionKey, sessionKey)
+            tgt_file = f"{self.args.generate_tgt.removesuffix('.ccache')}.ccache"
+            ccache.saveFile(tgt_file)
 
             self.logger.success(f"TGT saved to: {tgt_file}")
             self.logger.success(f"Run the following command to use the TGT: export KRB5CCNAME={tgt_file}")
