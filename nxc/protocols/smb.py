@@ -330,25 +330,25 @@ class smb(connection):
                 with open(self.args.generate_krb5_file, "a+") as krb5_file:
                     krb5_file.seek(0)
                     krb5_conf = krb5_file.read()
-                    if f" {self.domain.upper()} = {{" not in krb5_conf:
+                    if f"kdc = {self.hostname.lower()}.{self.targetDomain}\n" not in krb5_conf:
                         data = dedent(f"""
                         [realms]
-                            {self.domain.upper()} = {{
-                                kdc = {self.hostname.lower()}.{self.domain}
-                                admin_server = {self.hostname.lower()}.{self.domain}
-                                default_domain = {self.domain}
+                            {self.targetDomain.upper()} = {{
+                                kdc = {self.hostname.lower()}.{self.targetDomain}
+                                admin_server = {self.hostname.lower()}.{self.targetDomain}
+                                default_domain = {self.targetDomain}
                             }}
 
                         [domain_realm]
-                            .{self.domain} = {self.domain.upper()}
-                            {self.domain} = {self.domain.upper()}
+                            .{self.targetDomain} = {self.targetDomain.upper()}
+                            {self.targetDomain} = {self.targetDomain.upper()}
                         """)
                         if "[libdefaults]" not in krb5_conf:
                             data = dedent(f"""
                             [libdefaults]
                                 dns_lookup_kdc = false
                                 dns_lookup_realm = false
-                                default_realm = {self.domain.upper()}
+                                default_realm = {self.targetDomain.upper()}
                             """).lstrip() + data
                         krb5_file.write(data)
                         self.logger.debug(data)
