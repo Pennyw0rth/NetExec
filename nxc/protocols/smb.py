@@ -330,7 +330,7 @@ class smb(connection):
                 with open(self.args.generate_krb5_file, "a+") as krb5_file:
                     krb5_file.seek(0)
                     krb5_conf = krb5_file.read()
-                    if not re.search(rf"^\s*{re.escape(self.domain.upper())} = ", krb5_conf, re.MULTILINE):
+                    if f" {self.domain.upper()} = {{" not in krb5_conf:
                         data = dedent(f"""
                         [realms]
                             {self.domain.upper()} = {{
