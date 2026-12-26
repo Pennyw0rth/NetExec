@@ -131,14 +131,10 @@ class LSAQuery:
         self.policy_handle = self.get_policy_handle()
 
     def get_dce(self):
-        try:
-            return NXCRPCConnection(self.connection).connect(r"\lsarpc", lsat.MSRPC_UUID_LSAT)
-        except NetBIOSError as e:
-            self.logger.fail(f"NetBIOSError on Connection: {e}")
-            return None
+        return NXCRPCConnection(self.connection).connect(r"\lsarpc", lsat.MSRPC_UUID_LSAT)
 
     def get_policy_handle(self):
-        resp = lsad.hLsarOpenPolicy2(self.dce, MAXIMUM_ALLOWED | lsat.POLICY_LOOKUP_NAMES)
+        resp = lsad.hLsarOpenPolicy2(self.dce, MAXIMUM_ALLOWED)
         return resp["PolicyHandle"]
 
     def lookup_sids(self, sids):
