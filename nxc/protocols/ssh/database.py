@@ -19,7 +19,6 @@ Base = declarative_base()
 class database(BaseDB):
     def __init__(self, db_engine):
         self.CredentialsTable = None
-        self.HostsTable = None
         self.LoggedinRelationsTable = None
         self.AdminRelationsTable = None
         self.KeysTable = None
@@ -331,12 +330,6 @@ class database(BaseDB):
         results = self.db_execute(q).first()
         if results is not None:
             return results.id
-
-    def is_host_valid(self, host_id):
-        """Check if this host ID is valid."""
-        q = select(self.HostsTable).filter(self.HostsTable.c.id == host_id)
-        results = self.db_execute(q).all()
-        return len(results) > 0
 
     def get_hosts(self, filter_term=None):
         """Return hosts from the database."""
