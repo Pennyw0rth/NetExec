@@ -1,5 +1,6 @@
 from dploot.triage.rdg import RDGTriage, RDGServerProfile
 
+from nxc.helpers.dpapi import decode_secret
 from nxc.helpers.misc import CATEGORY
 
 
@@ -24,21 +25,13 @@ class NXCModule:
         try:
             triage = RDGTriage(target=connection.dpapi_triage.target, conn=connection.dpapi_triage.conn, masterkeys=self.masterkeys)
             rdcman_files, rdgfiles = triage.triage_rdcman()
-            for rdcman_file in rdcman_files:
+            for rdcman_file in rdcman_files + rdgfiles:
                 if rdcman_file is None:
                     continue
                 for rdg_cred in rdcman_file.rdg_creds:
-                    log_text = f"{rdg_cred.username}:{rdg_cred.password.decode('latin-1')}"
+                    log_text = f"{rdg_cred.username}:{decode_secret(rdg_cred.password)}"
                     if isinstance(rdg_cred, RDGServerProfile):
                         log_text = f"{rdg_cred.server_name} - {log_text}"
-                        connection.dpapi_triage.log_secret(f"[{rdcman_file.winuser}][{rdg_cred.profile_name}] {log_text}", self.context.log)
-            for rdgfile in rdgfiles:
-                if rdgfile is None:
-                    continue
-                for rdg_cred in rdgfile.rdg_creds:
-                    log_text = f"{rdg_cred.username}:{rdg_cred.password.decode('latin-1')}"
-                    if isinstance(rdg_cred, RDGServerProfile):
-                        log_text = f"{rdg_cred.server_name} - {log_text}"
-                    connection.dpapi_triage.log_secret(f"[{rdcman_file.winuser}][{rdg_cred.profile_name}] {log_text}", self.context.log)
+                    connection.dpapi_triage.log_secret(f"[{rdcman_file.winuser}][{rdg_cred.profile_name}] {log_text}", context.log)
         except Exception as e:
             context.log.debug(f"Could not loot RDCMan secrets: {e}")
