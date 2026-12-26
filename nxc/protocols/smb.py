@@ -326,28 +326,34 @@ class smb(connection):
                     host_file.write(f"{self.host}     {self.hostname}.{self.targetDomain}{dc_part} {self.hostname}\n")
                     self.logger.debug(f"Line added to {self.args.generate_hosts_file} {self.host}    {self.hostname}.{self.targetDomain}{dc_part} {self.hostname}")
             elif self.args.generate_krb5_file and self.isdc:
-                with open(self.args.generate_krb5_file, "w+") as host_file:
-                    data = dedent(f"""
-                    [libdefaults]
-                        dns_lookup_kdc = false
-                        dns_lookup_realm = false
-                        default_realm = {self.domain.upper()}
+                # Append like the hosts file so realms found on other hosts are kept, krb5 merges repeated sections
+                with open(self.args.generate_krb5_file, "a+") as krb5_file:
+                    krb5_file.seek(0)
+                    krb5_conf = krb5_file.read()
+                    if f"kdc = {self.hostname.lower()}.{self.targetDomain}\n" not in krb5_conf:
+                        data = dedent(f"""
+                        [realms]
+                            {self.targetDomain.upper()} = {{
+                                kdc = {self.hostname.lower()}.{self.targetDomain}
+                                admin_server = {self.hostname.lower()}.{self.targetDomain}
+                                default_domain = {self.targetDomain}
+                            }}
 
-                    [realms]
-                        {self.domain.upper()} = {{
-                            kdc = {self.hostname.lower()}.{self.domain}
-                            admin_server = {self.hostname.lower()}.{self.domain}
-                            default_domain = {self.domain}
-                        }}
-
-                    [domain_realm]
-                        .{self.domain} = {self.domain.upper()}
-                        {self.domain} = {self.domain.upper()}
-                    """).strip()
-                    host_file.write(data)
-                    self.logger.debug(data)
-                    self.logger.success(f"krb5 conf saved to: {self.args.generate_krb5_file}")
-                    self.logger.success(f"Run the following command to use the conf file: export KRB5_CONFIG={self.args.generate_krb5_file}")
+                        [domain_realm]
+                            .{self.targetDomain} = {self.targetDomain.upper()}
+                            {self.targetDomain} = {self.targetDomain.upper()}
+                        """)
+                        if "[libdefaults]" not in krb5_conf:
+                            data = dedent(f"""
+                            [libdefaults]
+                                dns_lookup_kdc = false
+                                dns_lookup_realm = false
+                                default_realm = {self.targetDomain.upper()}
+                            """).lstrip() + data
+                        krb5_file.write(data)
+                        self.logger.debug(data)
+                self.logger.success(f"krb5 conf saved to: {self.args.generate_krb5_file}")
+                self.logger.success(f"Run the following command to use the conf file: export KRB5_CONFIG={self.args.generate_krb5_file}")
 
         return self.host, self.hostname, self.targetDomain
 
