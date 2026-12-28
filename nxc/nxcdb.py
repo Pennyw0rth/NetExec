@@ -20,7 +20,7 @@ from nxc.database import create_db_engine, open_config, get_workspace, get_db, w
 
 def print_table(data, title=None):
     headers, *rows = data
-    table = Table(title=title, box=ASCII)
+    table = Table(title=title, box=ASCII, header_style="bold cyan", title_style="bold", border_style="bright_black")
     for header in headers:
         table.add_column(str(header))
     for row in rows:
