@@ -1,5 +1,6 @@
 import ntpath
 import binascii
+import logging
 import os
 import re
 import socket
@@ -14,7 +15,10 @@ from nxc.helpers.misc import sanitize_dns
 
 from impacket.smbconnection import SMBConnection, SessionError
 from impacket.smb import SMB_DIALECT
-from impacket.smb3structs import SMB2_DIALECT_30, SMB2_NEGOTIATE_SIGNING_REQUIRED
+from impacket.smb3structs import (
+    SMB2_DIALECT_002, SMB2_DIALECT_21, SMB2_DIALECT_30, SMB2_DIALECT_311,
+    SMB2_NEGOTIATE_SIGNING_REQUIRED,
+)
 from impacket.examples.secretsdump import (
     LocalOperations,
     RemoteOperations,
@@ -711,20 +715,47 @@ class smb(connection):
         # Initial negotiation
         if self.smbv1 is None and not no_smbv1 and not self.args.no_smbv1:
             if self.create_smbv1_conn():
-                return True
+                connected = True
             elif not self.is_timed_out:
                 # Fallback if SMBv1 fails
-                return self.create_smbv3_conn()
+                connected = self.create_smbv3_conn()
             else:
-                return False
+                connected = False
         elif self.smbv3 is not False:
-            if not self.create_smbv3_conn():
-                # Fallback if SMBv3 fails
-                return self.create_smbv1_conn()
-            else:
-                return True
+            # Fallback to SMBv1 if SMBv3 fails
+            connected = True if self.create_smbv3_conn() else self.create_smbv1_conn()
         else:
-            return self.create_smbv1_conn()
+            connected = self.create_smbv1_conn()
+
+        if connected:
+            self.log_supported_dialects()
+        return connected
+
+    def log_supported_dialects(self):
+        """Log the SMB dialects the target accepts, for debugging ([MS-SMB2] 2.2.3).
+
+        Runs only in debug mode since it opens one anonymous negotiation per dialect.
+        """
+        if self.logger.getEffectiveLevel() > logging.DEBUG:
+            return
+        # SMBv1 is already reported in the host info line, and impacket cannot force 3.0.2 as a preferred dialect
+        dialect_names = {
+            SMB2_DIALECT_002: "SMBv2.0.2",
+            SMB2_DIALECT_21: "SMBv2.1",
+            SMB2_DIALECT_30: "SMBv3.0",
+            SMB2_DIALECT_311: "SMBv3.1.1",
+        }
+        supported = []
+        for dialect, name in dialect_names.items():
+            try:
+                conn = SMBConnection(self.remoteName, self.host, None, self.port, preferredDialect=dialect, timeout=self.args.smb_timeout)
+            except Exception as e:
+                self.logger.debug(f"Dialect {name} not supported by {self.host}: {e}")
+                continue
+            supported.append(name)
+            with contextlib.suppress(Exception):
+                conn.close()
+        self.logger.debug(f"Supported SMB dialects on {self.host}: {', '.join(supported) if supported else 'none'}")
 
     def check_if_admin(self):
         if self.args.no_admin_check:
