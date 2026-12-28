@@ -171,6 +171,7 @@ def pfx_auth(self, domain, username):
         self.logger.fail(f"Failed to get a TGT with the certificate: {e}")
         return False
 
+    self.tgt = {"KDC_REP": tgt, "cipher": cipher, "sessionKey": session_key, "oldSessionKey": reply_key}
     ccache = CCache()
     ccache.fromTGT(tgt, reply_key, session_key)
     basename = sanitize_path_component(f"{self.hostname}_{self.host}_{datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')}-{username}.ccache")

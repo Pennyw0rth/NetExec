@@ -118,6 +118,7 @@ class connection:
                              (hasattr(self.args, "generate_st") and self.args.generate_st) or
                              (hasattr(self.args, "no_preauth_targets") and self.args.no_preauth_targets))
         self.aesKey = None if not self.args.aesKey else self.args.aesKey[0]
+        self.tgt = None
         self.use_kcache = None if not self.args.use_kcache else self.args.use_kcache
         self.admin_privs = False
         self.failed_logins = 0
@@ -225,7 +226,7 @@ class connection:
             self.output_filename = os.path.join(base_log_dir, filename_pattern)
 
             self.print_host_info()
-            if self.login() or (self.username == "" and self.password == "" and self.protocol != "mssql" and not self.certificate_auth):   # a failed certificate auth is not a null session
+            if self.login() or (self.username == "" and self.password == "" and self.protocol not in ("mssql", "psql") and not self.certificate_auth):   # a failed certificate auth is not a null session
                 self.logger.debug("Calling command arguments")
                 self.call_cmd_args()
                 if self.args.module:
@@ -339,6 +340,7 @@ class connection:
 
         for cred in creds:
             c_id, domain, username, secret, cred_type, pillaged_from = cred
+            domain = self.args.domain if hasattr(self.args, "domain") and self.args.domain is not None else domain
             domains.append(domain)
             usernames.append(username)
             owned.append(False)  # As these are likely valid we still want to test them if they are specified in the command line
@@ -530,9 +532,7 @@ class connection:
                 from impacket.krb5.ccache import CCache
                 username = self.args.username[0] if len(self.args.username) else CCache.parseFile()[1]
                 password = self.args.password[0] if len(self.args.password) else ""
-                self.kerberos_login(self.domain, username, password, "", "", self.kdcHost, True)
-                self.logger.info("Successfully authenticated using Kerberos cache")
-                return True
+                return self.kerberos_login(self.domain, username, password, "", "", self.kdcHost, True)
 
         if self.certificate_auth:
             self.logger.debug("Trying to authenticate using Certificate pfx")

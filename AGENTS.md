@@ -7,6 +7,7 @@
 
 # Coding style
 
+- Where appropriate, link to existing documentation that defines the implemented logic (e.g., Microsoft docs or RFCs); keep each reference to a link and at most a few words.
 - Never add a comment or docstring at the top of a Python file unless that file already has a top-of-file comment or docstring.
 - In parenthesized Python import blocks, group multiple imported names on each line instead of placing every name on its own line.
 - Keep function and method call arguments on one line when practical, including `raise` and log calls; format object literals for readability.
@@ -18,6 +19,7 @@
 - Keep implementations as short and concise as practical. Prefer direct control flow and shared error handling over wrappers, redundant branches, or defensive boilerplate.
 - Avoid stub variables that merely hold a value for one immediate use. Pass data directly unless a local name improves clarity, prevents repeated work, or represents meaningful state.
 - Do not use `.warning()` logging. Use `.fail()` when logic or an operation fails.
+- When logging an error message, place it after a colon and a space without surrounding brackets or parentheses.
 - If unsure about anything, ask for clarification before proceeding.
 
 # NetExec protocol structure
@@ -31,14 +33,17 @@
 - In files under `nxc/modules/`, do not define variables, constants, or helper functions at module scope.
 - Keep all module-specific state, constants, and helper methods inside the `NXCModule` class.
 - Module scope should contain only imports and the `NXCModule` class definition.
+- The module variables `opsec_safe` and `multiple_hosts` are obsolete and must no longer be added.
 - When module options are invalid, log the reason with `context.log.fail()` and `return False` from `options()`; do not call `exit()`.
 - Do not over-validate module options. Check only that required arguments are present, mutually exclusive arguments are not combined, or a value would otherwise cause the module to fail before performing its normal lookup or operation.
 - Do not validate whether user-supplied object names, identifiers, or similar values are semantically correct when the underlying protocol lookup can handle them; let a misspecified value produce the normal "not found" result.
 
 # Development and validation
 
+- Assume databases are newly created at runtime; do not add migrations or compatibility fallbacks for existing database schemas.
 - To verify that a module works, run the module's actual NetExec command instead of pytest or compilation checks.
-- Record every module-verification command in `tests/e2e_commands.txt` using the file's placeholders (`TARGET_HOST`, `LOGIN_USERNAME`, `LOGIN_PASSWORD`, `KERBEROS`), never real targets or credentials.
+- Keep only the commands needed to exercise a module's main operations in `tests/e2e_commands.txt`. Use valid inputs and protocol defaults. Omit edge cases and diagnostic runs.
+- Use the file's placeholders (`TARGET_HOST`, `LOGIN_USERNAME`, `LOGIN_PASSWORD`, `KERBEROS`) for connection details. Never include real targets or credentials.
 - Do not run compilation checks.
 - Run Ruff after completing a coding session.
 
