@@ -19,6 +19,7 @@ from nxc.loaders.moduleloader import ModuleLoader, ModuleOptionsError
 from nxc.logger import nxc_logger, NXCAdapter
 from nxc.context import Context
 from nxc.paths import NXC_PATH
+from nxc.parsers.ip import split_target_port
 
 sem = BoundedSemaphore(1)
 fail_lock = Lock()
@@ -124,13 +125,14 @@ class connection:
         self.failed_logins = 0
         self.has_reusable_secret = not (self.protocol == "ldap" and self.args.schannel)   # a Schannel bind authenticates the LDAP connection only, leaving no secret for a second channel
 
-        # Network info
+        # Network info, a target may carry its own port as host:port or [ipv6]:port, overriding --port
+        target, port = split_target_port(target)
         self.domain = None
         self.host = None            # IP address of the target. If kerberos this is the hostname
         self.hostname = target      # Target info supplied by the user, may be an IP address or a hostname
         self.remoteName = target    # hostname + domain, defaults to target if domain could not be resolved/not specified
         self.kdcHost = self.args.kdcHost
-        self.port = self.args.port
+        self.port = int(port) if port else self.args.port
         self.local_ip = None
         self.dns_server = self.args.dns_server
 
