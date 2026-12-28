@@ -1,4 +1,4 @@
-from argparse import Namespace
+from argparse import ArgumentParser, Namespace
 from concurrent.futures import ThreadPoolExecutor
 from os.path import join as path_join
 
@@ -70,33 +70,35 @@ class NXCModule:
 
         if self.query:
             context.log.display(f"Checking {len(targets)} instances with a TCP port for liveness")
+            self.context = context
             loader = ProtocolLoader()
             paths = loader.get_protocols()["mssql"]
-            mssql = loader.load_protocol(paths["path"]).mssql
-            db = loader.load_protocol(paths["dbpath"]).database(create_db_engine(path_join(WORKSPACE_DIR, nxc_workspace, "mssql.db")))
-            # Strip every credential so the mssql protocol only connects and prints host info
-            base_args = {
+            self.mssql = loader.load_protocol(paths["path"]).mssql
+            self.db = loader.load_protocol(paths["dbpath"]).database(create_db_engine(path_join(WORKSPACE_DIR, nxc_workspace, "mssql.db")))
+            mssql_defaults = loader.load_protocol(paths["argspath"]).proto_args(ArgumentParser().add_subparsers(), []).choices["mssql"].parse_args([])
+            # Start from the mssql defaults so every mssql arg exists, then strip every credential so the mssql protocol only connects and prints host info
+            self.mssql_args = {
                 **vars(connection.args),
+                **vars(mssql_defaults),
                 "protocol": "mssql",
-                "mssql_timeout": 5,
-                "username": [], "password": [], "hash": [], "cred_id": [],
+                "username": [], "password": [], "cred_id": [],
                 "kerberos": False, "use_kcache": False, "aesKey": None,
                 "pfx_cert": None, "pfx_base64": None, "pem_cert": None,
-                "local_auth": False, "module": None,
+                "module": None,
             }
-
-            def check(target):
-                host, ip, port = target
-                if ip and mssql(Namespace(**{**base_args, "port": port}), db, ip).version:
-                    context.log.success(f"{host}:{port} ({ip}) is live")
-                    return True
-                context.log.fail(f"{host}:{port} ({ip or 'unresolved'}) is not reachable")
-                return False
-
+            # Each stale SPN can take the full mssql timeout, so probe in parallel. An LDAP module usually runs against a single DC, which keeps the extra threads bounded
             with ThreadPoolExecutor(max_workers=connection.args.threads) as executor:
-                targets = [target for target, live in zip(targets, executor.map(check, targets), strict=True) if live]
+                targets = [target for target, live in zip(targets, executor.map(self.is_live, targets), strict=True) if live]
 
         if self.output:
             with open(self.output, "w") as f:
                 f.writelines(f"{host}:{port}\n" for host, _, port in targets)
             context.log.success(f"Instances saved to {self.output}")
+
+    def is_live(self, target):
+        host, ip, port = target
+        if ip and self.mssql(Namespace(**{**self.mssql_args, "port": port}), self.db, ip).version:
+            self.context.log.success(f"{host}:{port} ({ip}) is live")
+            return True
+        self.context.log.fail(f"{host}:{port} ({ip or 'unresolved'}) is not reachable")
+        return False
