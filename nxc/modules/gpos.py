@@ -11,6 +11,7 @@ from nxc.helpers.ldap import parse_ldap_timestamp, query_ldap_gpos
 from nxc.helpers.path import sanitize_path_component
 from nxc.helpers.smb import get_share_security_descriptor, parse_dacl_aces
 from nxc.paths import NXC_PATH
+from nxc.protocols.ldap.constants import WELL_KNOWN_SIDS
 from nxc.protocols.smb.samrfunc import LSAQuery
 
 GUID_PATTERN = re.compile(r"^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}$")
@@ -38,7 +39,7 @@ class NXCModule:
         """
         NAME        Name of the GPO (default retrieve all GPOs)
         FUZZY       Match GPOs with a name that contains NAME (default is an exact match)
-        ALL_PROPS   Retrieve all properties of the GPO (default is name, guid, and sysfile path)
+        ALL_PROPS   Show the version, timestamps and gPCFileSysPath of the GPO from LDAP (default is name, guid, and SYSVOL path)
         DOWNLOAD    Download the GPOs to the local machine (default is True)
         DEST        Destination folder for downloaded GPOs (default is "Retrieved_GPOs")
         LIST_PERMISSIONS List permissions for the GPOs (default is False)
@@ -115,6 +116,7 @@ class NXCModule:
                     context.log.highlight(f"Version: {gpo_info['versionNumber']}")
                     context.log.highlight(f"Created: {gpo_info['whenCreated']}")
                     context.log.highlight(f"Modified: {gpo_info['whenChanged']}")
+                    context.log.highlight(f"gPCFileSysPath: {gpo_info['gPCFileSysPath']}")
 
                 if lsa_query:
                     self.get_folder_security_info(context, connection, lsa_query, gpo_guid, gpo_path)
@@ -221,6 +223,8 @@ class NXCModule:
         context.log.success("Retrieved security information")
 
         def resolve_sid(sid):
+            if sid in WELL_KNOWN_SIDS:
+                return WELL_KNOWN_SIDS[sid]
             try:
                 return lsa_query.lookup_sids([sid])[0]
             except DCERPCSessionError as e:

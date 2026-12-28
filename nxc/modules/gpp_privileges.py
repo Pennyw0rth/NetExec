@@ -2,6 +2,7 @@ import re
 from io import BytesIO
 from impacket.ldap import ldap as ldap_impacket
 from impacket.ldap import ldapasn1 as ldapasn1_impacket
+from nxc.helpers.ldap import connect_to_ldap
 from nxc.helpers.misc import CATEGORY
 from nxc.parsers.ldap_results import parse_result_attributes
 from nxc.protocols.ldap.constants import WELL_KNOWN_SIDS
@@ -96,32 +97,9 @@ class NXCModule:
         return privileges
 
     def initialize_ldap_connection(self, connection):
-        """
-        Initializes an LDAP connection using impacket with LDAPS first, then falls back to plaintext LDAP if LDAPS fails.
-        Attempts to retrieve the base DN from the Root DSE or derive it from the domain name.
-        """
-        ldap_connection = None
+        """Open an LDAP connection with the credentials of the current connection, or return None on failure."""
         try:
-            ldap_connection = ldap_impacket.LDAPConnection(url=f"ldap://{connection.remoteName}", dstIp=connection.host)
-            if connection.kerberos:
-                ldap_connection.kerberosLogin(
-                    connection.username,
-                    connection.password or "",
-                    connection.domain,
-                    connection.lmhash,
-                    connection.nthash,
-                    connection.aesKey or "",
-                    kdcHost=connection.kdcHost,
-                    useCache=bool(connection.use_kcache),
-                )
-            else:
-                ldap_connection.login(
-                    user=connection.username,
-                    password=connection.password or "",
-                    domain=connection.domain,
-                    lmhash=connection.lmhash,
-                    nthash=connection.nthash,
-                )
+            ldap_connection = connect_to_ldap(connection)
             self.context.log.success("Connected to LDAP.")
         except Exception as e:
             self.context.log.fail(f"LDAP connection failed: {e}")

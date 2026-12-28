@@ -58,8 +58,8 @@ def test_parse_ldap_timestamp_logs_and_returns_input_on_failure():
 
 def test_connect_to_ldap_uses_ntlm_login():
     with patch.object(ldap_helper.ldap_impacket, "LDAPConnection") as ldap_class:
-        result = ldap_helper.connect_to_ldap(make_connection(), "DC=corp,DC=local")
-    ldap_class.assert_called_once_with(url="ldap://dc01.corp.local", baseDN="DC=corp,DC=local", dstIp="10.0.0.1")
+        result = ldap_helper.connect_to_ldap(make_connection())
+    ldap_class.assert_called_once_with(url="ldap://dc01.corp.local", dstIp="10.0.0.1")
     ldap_connection = ldap_class.return_value
     assert result is ldap_connection
     ldap_connection.login.assert_called_once_with(user="user", password="pass", domain="corp.local", lmhash="", nthash="")
@@ -94,6 +94,7 @@ def test_query_ldap_gpos_maps_results_by_guid():
     assert search.call_count == 2
     assert search.call_args.kwargs["searchBase"] == "CN=Policies,CN=System,DC=corp,DC=local"
     assert len(search.call_args.kwargs["searchControls"]) == 1
+    connect.return_value.close.assert_called_once()
     assert gpo_map["{31B2F340-016D-11D2-945F-00C04FB984F9}"]["displayName"] == "Default Domain Policy"
     assert gpo_map["{31B2F340-016D-11D2-945F-00C04FB984F9}"]["versionNumber"] == "3"
 
@@ -259,3 +260,37 @@ def test_gpos_sanitizes_server_supplied_domain_in_local_paths(tmp_path):
     assert download_dest == tmp_path / "dest" / ".._.._.._evil" / GPO_GUIDS[0]
     assert (tmp_path / "nxc" / "modules" / "gpos" / ".._.._.._evil" / "10.0.0.1" / "gpos.json").is_file()
     assert not (tmp_path / "evil").exists()
+
+
+def test_gpos_resolves_well_known_sids_without_lsa_lookup(tmp_path):
+    module, context, connection = make_gpos_run(tmp_path, {"LIST_PERMISSIONS": "True", "DOWNLOAD": "False", "NAME": "Unknown"})
+    resolved = []
+
+    def parse(sd, sid_resolver):
+        resolved.extend([sid_resolver("S-1-5-18"), sid_resolver("S-1-5-21-1-2-3-1104")])
+        return {"owner": {"sid": "", "name": ""}, "group": {"sid": "", "name": ""}, "aces": []}
+
+    with patch.object(gpos, "LSAQuery") as lsa_class, patch.object(gpos, "get_share_security_descriptor"), patch.object(gpos, "parse_dacl_aces", side_effect=parse):
+        lsa_class.return_value.lookup_sids.return_value = ["CORP\\alice"]
+        run_gpos(tmp_path, module, context, connection)
+    assert resolved[:2] == ["Local System", "CORP\\alice"]
+    assert all(call.args == (["S-1-5-21-1-2-3-1104"],) for call in lsa_class.return_value.lookup_sids.call_args_list)
+
+
+def test_gpos_all_props_shows_ldap_properties(tmp_path):
+    module, context, connection = make_gpos_run(tmp_path, {"ALL_PROPS": "True", "DOWNLOAD": "False"})
+    ldap_map = {
+        GPO_GUIDS[0]: {
+            "displayName": "Default Domain Policy",
+            "gPCFileSysPath": "\\\\corp.local\\sysvol\\corp.local\\Policies\\" + GPO_GUIDS[0],
+            "versionNumber": "3",
+            "whenCreated": "20240603160917.0Z",
+            "whenChanged": "20240604160917.0Z",
+        }
+    }
+    with patch.object(gpos, "query_ldap_gpos", return_value=ldap_map), patch.object(gpos, "NXC_PATH", str(tmp_path / "nxc")):
+        module.on_login(context, connection)
+    highlights = [call.args[0] for call in context.log.highlight.call_args_list]
+    assert "Version: 3" in highlights
+    assert "Created: 2024-06-03 16:09:17 UTC" in highlights
+    assert "gPCFileSysPath: \\\\corp.local\\sysvol\\corp.local\\Policies\\" + GPO_GUIDS[0] in highlights

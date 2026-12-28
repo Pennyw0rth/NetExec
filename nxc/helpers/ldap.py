@@ -20,17 +20,16 @@ def parse_ldap_timestamp(ts):
         return ts
 
 
-def connect_to_ldap(connection, base_dn=""):
+def connect_to_ldap(connection):
     """Open an LDAP connection to the target with the credentials of the current connection.
 
     Args:
         connection: An NXC connection object with host, remoteName, username, password, etc.
-        base_dn: Optional base DN for the LDAP connection.
 
     Returns:
         An authenticated impacket LDAPConnection.
     """
-    ldap_connection = ldap_impacket.LDAPConnection(url=f"ldap://{connection.remoteName}", baseDN=base_dn, dstIp=connection.host)
+    ldap_connection = ldap_impacket.LDAPConnection(url=f"ldap://{connection.remoteName}", dstIp=connection.host)
     if connection.kerberos:
         ldap_connection.kerberosLogin(
             connection.username,
@@ -78,6 +77,7 @@ def query_ldap_gpos(connection, logger):
             sizeLimit=0,
             searchControls=[ldapasn1_impacket.SimplePagedResultsControl(criticality=True, size=1000)],
         )
+        ldap_connection.close()
 
         gpo_map = {}
         for attrs in parse_result_attributes(resp):
