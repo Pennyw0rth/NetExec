@@ -860,6 +860,15 @@ wheels = [
 ]
 
 [[package]]
+name = "ifaddr"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/ac/fb4c578f4a3256561548cd825646680edcadb9440f3f68add95ade1eb791/ifaddr-0.2.0.tar.gz", hash = "sha256:cc0cbfcaabf765d44595825fb96a99bb12c79716b73b44330ea38ee2b0c4aed4", size = 10485, upload-time = "2022-06-15T21:40:27.561Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl", hash = "sha256:085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748", size = 12314, upload-time = "2022-06-15T21:40:25.756Z" },
+]
+
+[[package]]
 name = "impacket"
 version = "0.14.0.dev0+20261216.92948.0b1d1555"
 source = { git = "https://github.com/fortra/impacket#0b1d15555abfcc71c9990b84e7a50d5008488107" }
@@ -1248,11 +1257,11 @@ dependencies = [
     { name = "cryptography" },
     { name = "dploot" },
     { name = "dsinternals" },
+    { name = "ifaddr" },
     { name = "impacket" },
     { name = "lsassy" },
     { name = "masky" },
     { name = "neo4j" },
-    { name = "netifaces" },
     { name = "paramiko" },
     { name = "pefile" },
     { name = "psycopg", extra = ["binary"] },
@@ -1289,11 +1298,11 @@ requires-dist = [
     { name = "cryptography", specifier = ">=42.0.8" },
     { name = "dploot", specifier = ">=4.1.3" },
     { name = "dsinternals", specifier = ">=1.2.4" },
+    { name = "ifaddr", specifier = ">=0.2.0" },
     { name = "impacket", git = "https://github.com/fortra/impacket" },
     { name = "lsassy", specifier = ">=3.1.11" },
     { name = "masky", specifier = ">=0.2.1" },
     { name = "neo4j", specifier = ">=5.0.0" },
-    { name = "netifaces", specifier = ">=0.11.0,<0.12.0" },
     { name = "paramiko", specifier = ">=3.3.1" },
     { name = "pefile", specifier = ">=2024.8.26,<2025.0.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },
@@ -1318,12 +1327,6 @@ dev = [
     { name = "ruff" },
     { name = "shiv" },
 ]
-
-[[package]]
-name = "netifaces"
-version = "0.11.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a6/91/86a6eac449ddfae239e93ffc1918cf33fd9bab35c04d1e963b311e347a73/netifaces-0.11.0.tar.gz", hash = "sha256:043a79146eb2907edf439899f262b3dfe41717d34124298ed281139a8b93ca32", size = 30106, upload-time = "2021-05-31T08:33:02.506Z" }
 
 [[package]]
 name = "oscrypto"
