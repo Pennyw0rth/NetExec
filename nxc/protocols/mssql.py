@@ -353,102 +353,56 @@ class mssql(connection):
         -------
             str: The output of the command
         """
-        if getattr(self.args, "exec_method_explicitly_set", False):
-            methods = [self.args.exec_method]
-        if not methods:
-            methods = ["mssqlexec", "oleexec", "clrexec"]
+        method = methods[0] if methods else self.args.exec_method
 
         if not payload and self.args.execute:
             payload = self.args.execute
             if not self.args.no_output:
                 get_output = True
 
-        current_method = ""
-        for method in methods:
-            current_method = method
-            if method == "mssqlexec":
-                try:
-                    exec_method = MSSQLEXEC(self)
-                    self.logger.debug("MSSQLEXEC execution method instantiated")
-                    break
-                except Exception as e:
-                    self.logger.fail(f"Couldn't instantiate MSSQLEXEC method: {e!s}")
-                    continue
-            elif method == "oleexec":
-                try:
-                    exec_method = OLEEXEC(self)
-                    self.logger.debug("OLEEXEC execution method instantiated")
-                    break
-                except Exception as e:
-                    self.logger.fail(f"Couldn't instantiate OLEEXEC method: {e!s}")
-                    continue
-            elif method == "clrexec":
-                try:
-                    exec_method = CLREXEC(self)
-                    self.logger.debug("CLREXEC execution method instantiated")
-                    break
-                except Exception as e:
-                    self.logger.fail(f"Couldn't instantiate CLREXEC method: {e!s}")
-                    continue
-            elif method == "jobexec":
-                try:
-                    # First we need to k whether the SQL server agent is running
-                    self.check_if_sql_agent_server_is_running()
-                    if self.is_sql_server_agent_running is True:
-                        exec_method = JOBEXEC(self)
-                        self.logger.debug("JOBEXEC execution method instantiated")
-                    else:
-                        self.logger.fail("SQL Server agent is not running, cannot use jobexec")
-                    break
-                except Exception as e:
-                    self.logger.fail(f"Couldn't instantiate JOBEXEC method: {e!s}")
-                    continue
-        if "exec_method" in locals():
-
-            # This part is hacky because we need to be able to determine whether the user used -x/-X with a command
-            # Or with a custom assembly to execute.
-            clr_assembly_explicitly_set = getattr(self.args, "clr_assembly_explicitly_set", False)
-            if (self.args.execute is True or self.args.ps_execute is True) and not clr_assembly_explicitly_set:
-                if self.args.execute is True:
-                    self.logger.fail("-x requires a command to execute")
-                if self.args.ps_execute is True:
-                    self.logger.fail("-X requires a command to execute")
+        # jobexec needs the SQL Server agent; the other methods only store references and cannot fail here
+        if method == "jobexec":
+            self.check_if_sql_agent_server_is_running()
+            if self.is_sql_server_agent_running is not True:
+                self.logger.fail("SQL Server agent is not running, cannot use jobexec")
                 return ""
 
-            if method == "clrexec":
-                # if --clr-assembly is explicitly set then we don't have to provide the command to execute at all
-                # As such we overwrite it so that clrexec.py simply execute the provided CLR.
-                if getattr(self.args, "clr_assembly_explicitly_set", False):
-                    payload = None
-                # Otherwise we rely on the default assembly that calls cmd /c payload
-                output = exec_method.execute(payload, get_output, self.args)
-            else:
-                output = exec_method.execute(payload, get_output)
+        exec_methods = {"mssqlexec": MSSQLEXEC, "oleexec": OLEEXEC, "clrexec": CLREXEC, "jobexec": JOBEXEC}
+        exec_method = exec_methods[method](self)
+        self.logger.debug(f"{method} execution method instantiated")
 
-            try:
-                if not isinstance(output, str):
-                    output = output.decode(self.args.codec)
-            except UnicodeDecodeError:
-                self.logger.debug("Decoding error detected, consider running chcp.com at the target, map the result with https://docs.python.org/3/library/codecs.html#standard-encodings")
-                output = output.decode("cp437")
+        output = exec_method.execute(payload, get_output)
 
-            self.logger.debug(f"Raw Output: {output}")
-            output = "\n".join([ll.rstrip() for ll in output.splitlines() if ll.strip()])
-            self.logger.debug(f"Cleaned Output: {output}")
-
-            if "This script contains malicious content" in output:
-                self.logger.fail("Command execution blocked by AMSI")
-                return ""
-
-            if (self.args.execute or self.args.ps_execute or self.args.clr_assembly_explicitly_set):
-                self.logger.success(f"Executed command via {current_method}")
-                if output:
-                    for line in output.split("\n"):
-                        self.logger.highlight(line)
-            return output
-        else:
-            self.logger.fail(f"Execute command failed with {current_method}")
+        if output is None:
             return ""
+        output = self.clean_output(output)
+        if output is None:
+            return ""
+
+        if self.args.execute or self.args.ps_execute:
+            self.logger.success(f"Executed command via {method}")
+            if output:
+                for line in output.split("\n"):
+                    self.logger.highlight(line)
+        return output
+
+    def clean_output(self, output):
+        """Decodes and trims command output; returns None if AMSI blocked execution."""
+        try:
+            if not isinstance(output, str):
+                output = output.decode(self.args.codec)
+        except UnicodeDecodeError:
+            self.logger.debug("Decoding error detected, consider running chcp.com at the target, map the result with https://docs.python.org/3/library/codecs.html#standard-encodings")
+            output = output.decode("cp437")
+
+        self.logger.debug(f"Raw Output: {output}")
+        output = "\n".join([ll.rstrip() for ll in output.splitlines() if ll.strip()])
+        self.logger.debug(f"Cleaned Output: {output}")
+
+        if "This script contains malicious content" in output:
+            self.logger.fail("Command execution blocked by AMSI")
+            return None
+        return output
 
     @requires_admin
     def ps_execute(self, payload=None, get_output=False, methods=None, force_ps32=False, obfs=False, encode=False):
@@ -478,26 +432,39 @@ class mssql(connection):
         return response
 
     @requires_admin
-    def put_file(self, download_path=None, remote_path=None):
-        if remote_path is None and download_path is None:
-            download_path = self.args.put_file[0]
+    def put_file(self, local_path=None, remote_path=None):
+        if remote_path is None and local_path is None:
+            local_path = self.args.put_file[0]
             remote_path = self.args.put_file[1]
-        self.logger.display(f"Copy {download_path} to {remote_path}")
-        with open(download_path, "rb") as f:
+        self.logger.display(f"Copy {local_path} to {remote_path}")
+        with open(local_path, "rb") as f:
             data = f.read()
-            self.logger.display(f"Size is {len(data)} bytes")
-            try:
-                self.backup_and_enable("advanced options")
-                self.backup_and_enable("Ole Automation Procedures")
-                hexdata = data.hex()
-                self.logger.debug(f"Hex data to write to file: {hexdata}")
-                query = f"DECLARE @ob INT;EXEC sp_OACreate 'ADODB.Stream', @ob OUTPUT;EXEC sp_OASetProperty @ob, 'Type', 1;EXEC sp_OAMethod @ob, 'Open';EXEC sp_OAMethod @ob, 'Write', NULL, 0x{hexdata};EXEC sp_OAMethod @ob, 'SaveToFile', NULL, '{remote_path}', 2;EXEC sp_OAMethod @ob, 'Close';EXEC sp_OADestroy @ob;"
-                self.logger.debug(f"Executing query: {query}")
-                self.conn.sql_query(query)
-                self.restore("Ole Automation Procedures")
-                self.restore("advanced options")
-            except Exception as e:
-                self.logger.debug(f"Error uploading via mssqlexec: {e}")
+        self.logger.display(f"Size is {len(data)} bytes")
+
+        try:
+            self.backup_and_enable("advanced options")
+            self.backup_and_enable("Ole Automation Procedures")
+            hexdata = data.hex()
+            self.logger.debug(f"Hex data to write to file: {hexdata}")
+            query = f"DECLARE @ob INT;EXEC sp_OACreate 'ADODB.Stream', @ob OUTPUT;EXEC sp_OASetProperty @ob, 'Type', 1;EXEC sp_OAMethod @ob, 'Open';EXEC sp_OAMethod @ob, 'Write', NULL, 0x{hexdata};EXEC sp_OAMethod @ob, 'SaveToFile', NULL, '{remote_path}', 2;EXEC sp_OAMethod @ob, 'Close';EXEC sp_OADestroy @ob;"
+            self.logger.debug(f"Executing query: {query}")
+            self.conn.sql_query(query)
+        finally:
+            self.restore("Ole Automation Procedures")
+            self.restore("advanced options")
+
+        if self.file_exists(remote_path):
+            self.logger.success("File has been uploaded on the remote machine")
+        else:
+            self.logger.fail("File does not exist on the remote system... error during upload")
+
+    @requires_admin
+    def file_exists(self, remote_path):
+        query = f"DECLARE @r INT; EXEC master.dbo.xp_fileexist '{remote_path}', @r OUTPUT; SELECT @r AS n"
+        self.logger.debug(f"Executing query: {query}")
+        res = self.conn.sql_query(query)
+        self.logger.debug(f"File check response: {res}")
+        return bool(res) and res[0]["n"] == 1
 
     @requires_admin
     def get_file(self, remote_path=None, download_path=None):

@@ -8,282 +8,125 @@ class JOBEXEC:
         self.mssql_conn = mssql.conn
         self.logger = mssql.logger
         self.job_name = f"nxc_mssql_{gen_random_string(10)}"
-        self.output_file = f"C:\\Windows\\Temp\\{self.job_name}.txt"
-        self.backuped_options = {}
+        # Budget for polling job completion (independent of --get-output-tries, which only sizes output reads)
+        self.wait_tries = 120
+        self.poll_interval = 0.5
 
-    def execute(self, command, get_output, args=None) -> str:
-        job_created = False
-        job_finished = False
-        output = ""
+    def run_query(self, query):
+        self.logger.debug(f"Running {query}")
+        return self.mssql_conn.sql_query(query)
+
+    def create_job(self, name, command, log_output=False):
+        """Create a one-step CMDEXEC job, register it on the local server and start it."""
+        flags_clause = ", @flags = 8" if log_output else ""
+        queries = [
+            f"EXEC msdb.dbo.sp_add_job @job_name = '{name}';",
+            f"EXEC msdb.dbo.sp_add_jobstep @job_name = '{name}', @step_name = 'step', @subsystem = 'CMDEXEC', @command = '{command}'{flags_clause};",
+            f"EXEC msdb.dbo.sp_add_jobserver @job_name = '{name}';",
+            f"EXEC msdb.dbo.sp_start_job @job_name = '{name}';",
+        ]
+        for query in queries:
+            self.run_query(query)
+            if self.mssql_conn.lastError:
+                return self.mssql_conn.lastError
+        return None
+
+    def job_activity(self, name):
+        """Return the latest activity row for the job in the current session, or None."""
+        rows = self.run_query(f"""
+        SELECT TOP 1 a.start_execution_date, a.stop_execution_date
+        FROM msdb.dbo.sysjobactivity a
+        JOIN msdb.dbo.sysjobs j ON a.job_id = j.job_id
+        WHERE j.name = '{name}'
+        AND a.session_id = (SELECT MAX(session_id) FROM msdb.dbo.syssessions)
+        ORDER BY a.run_requested_date DESC;
+        """)
+        return rows[0] if rows and not self.mssql_conn.lastError else None
+
+    def wait_job(self, name):
+        """Poll until the job reports a stop date. Returns True if it finished in time."""
+        for _ in range(self.wait_tries):
+            row = self.job_activity(name)
+            if self.mssql_conn.lastError:
+                return False
+            if row and row.get("stop_execution_date") is not None:
+                return True
+            sleep(self.poll_interval)
+        return False
+
+    def job_succeeded(self, name):
+        rows = self.run_query(f"""
+        SELECT TOP 1 run_status, message
+        FROM msdb.dbo.sysjobhistory h
+        JOIN msdb.dbo.sysjobs j ON h.job_id = j.job_id
+        WHERE j.name = '{name}' AND h.step_id = 1
+        ORDER BY h.instance_id DESC;
+        """)
+        if self.mssql_conn.lastError or not rows:
+            self.logger.fail(f"Error retrieving job status: {self.mssql_conn.lastError}")
+            return False
+        if rows[0]["run_status"] != 1:
+            self.logger.fail(f"Command execution job failed: {rows[0]['message']}")
+            return False
+        return True
+
+    def stop_job(self, name):
+        """Stop the job if it is still running, then wait for it to settle."""
+        row = self.job_activity(name)
+        if row and row.get("start_execution_date") is not None and row.get("stop_execution_date") is None:
+            self.run_query(f"EXEC msdb.dbo.sp_stop_job @job_name = '{name}';")
+            if not self.mssql_conn.lastError:
+                self.wait_job(name)
+
+    def delete_job(self, name):
+        """Delete the step log and the job; sp_delete_jobsteplog runs first, while the job still resolves."""
+        self.run_query(f"""
+        IF EXISTS (SELECT 1 FROM msdb.dbo.sysjobs WHERE name = '{name}')
+        BEGIN
+            EXEC msdb.dbo.sp_delete_jobsteplog @job_name = '{name}';
+            EXEC msdb.dbo.sp_delete_job @job_name = '{name}';
+        END;
+        """)
+        if self.mssql_conn.lastError:
+            self.logger.fail(f"Error deleting job {name}: {self.mssql_conn.lastError}")
+
+    def read_output(self, name):
+        read_output_query = f"""
+        SELECT l.log
+        FROM msdb.dbo.sysjobstepslogs l
+        JOIN msdb.dbo.sysjobsteps s ON l.step_uid = s.step_uid
+        JOIN msdb.dbo.sysjobs j ON s.job_id = j.job_id
+        WHERE j.name = '{name}' AND s.step_id = 1;
+        """
+        for _ in range(self.mssql.args.get_output_tries):
+            rows = self.run_query(read_output_query)
+            if not self.mssql_conn.lastError:
+                # A successful step with no stdout writes no log row; treat the absence as empty output.
+                return (rows[0]["log"] or "") if rows else ""
+            sleep(self.poll_interval)
+        self.logger.fail(f"Error retrieving job output: {self.mssql_conn.lastError}")
+        return None
+
+    def execute(self, command, get_output) -> str | None:
+        escaped_command = command.replace("'", "''")
 
         try:
-
-            escaped_command = command.replace("'", "''")
-            escaped_output_file = self.output_file.replace("'", "''")
-
-            # Run the command execution job
-            jobexec_query = f"""
-            EXEC msdb.dbo.sp_add_job
-                @job_name = '{self.job_name}';
-
-            EXEC msdb.dbo.sp_add_jobstep
-                @job_name = '{self.job_name}',
-                @step_name = 'Run CMD',
-                @subsystem = 'CMDEXEC',
-                @command = '{escaped_command}',
-                @output_file_name = '{escaped_output_file}';
-
-            EXEC msdb.dbo.sp_add_jobserver
-                @job_name = '{self.job_name}';
-
-            EXEC msdb.dbo.sp_start_job
-                @job_name = '{self.job_name}';
-            """
-            job_created = True
-            self.logger.debug(f"Running {jobexec_query}")
-            self.mssql_conn.sql_query(jobexec_query)
-            if self.mssql_conn.lastError:
+            if self.create_job(self.job_name, escaped_command, get_output):
                 self.logger.fail(f"Error executing jobexec: {self.mssql_conn.lastError}")
-                return ""
+                return None
 
-            # Wait for the command execution job to be finished
-            wait_job_finished_query = f"""
-            SELECT TOP 1
-                a.start_execution_date,
-                a.stop_execution_date,
-                a.run_requested_date
-            FROM msdb.dbo.sysjobactivity a
-            JOIN msdb.dbo.sysjobs j ON a.job_id = j.job_id
-            WHERE j.name = '{self.job_name}'
-            AND a.session_id = (
-                SELECT MAX(session_id)
-                FROM msdb.dbo.syssessions
-            )
-            ORDER BY a.run_requested_date DESC;
-            """
-
-            self.logger.debug(f"Running {wait_job_finished_query}")
-
-            for _ in range(self.mssql.args.get_output_tries):
-                rows = self.mssql_conn.sql_query(wait_job_finished_query)
-
-                if self.mssql_conn.lastError:
-                    self.logger.fail(f"Error checking job status: {self.mssql_conn.lastError}")
-                    return ""
-
-                if rows and rows[0].get("stop_execution_date") is not None:
-                    job_finished = True
-                    break
-
-                sleep(0.5)
-
-            if not job_finished:
+            if not self.wait_job(self.job_name):
                 self.logger.fail("Job execution timed out.")
+                return None
+
+            if not self.job_succeeded(self.job_name):
+                return None
+
+            if not get_output:
                 return ""
 
-            # Check whether the command execution job succeeded
-            check_job_status_query = f"""
-            SELECT TOP 1
-                run_status,
-                message
-            FROM msdb.dbo.sysjobhistory h
-            JOIN msdb.dbo.sysjobs j ON h.job_id = j.job_id
-            WHERE j.name = '{self.job_name}'
-            AND h.step_id = 1
-            ORDER BY h.instance_id DESC;
-            """
-
-            self.logger.debug(f"Running {check_job_status_query}")
-            status_rows = self.mssql_conn.sql_query(check_job_status_query)
-
-            if self.mssql_conn.lastError or not status_rows:
-                self.logger.fail(f"Error retrieving job status: {self.mssql_conn.lastError}")
-                return ""
-
-            if status_rows[0]["run_status"] != 1:
-                self.logger.fail(f"Command execution job failed: {status_rows[0]['message']}")
-                return ""
-
-            # Read the output file via OPENROWSET
-            if get_output:
-                read_output_query = f"""
-                SELECT BulkColumn
-                FROM OPENROWSET(
-                    BULK '{escaped_output_file}',
-                    SINGLE_NCLOB
-                ) AS Output;
-                """
-
-                self.logger.debug(f"Running {read_output_query}")
-                result_rows = self.mssql_conn.sql_query(read_output_query)
-
-                if self.mssql_conn.lastError or not result_rows:
-                    self.logger.fail(f"Error retrieving job output: {self.mssql_conn.lastError}")
-                    return ""
-
-                # Returns the output
-                output = result_rows[0]["BulkColumn"] or ""
-
-            return output
+            return self.read_output(self.job_name)
 
         finally:
-            # Stop the command execution job if it is still running
-            if job_created:
-                check_job_activity_query = f"""
-                SELECT TOP 1
-                    a.start_execution_date,
-                    a.stop_execution_date
-                FROM msdb.dbo.sysjobactivity a
-                JOIN msdb.dbo.sysjobs j ON a.job_id = j.job_id
-                WHERE j.name = '{self.job_name}'
-                AND a.session_id = (
-                    SELECT MAX(session_id)
-                    FROM msdb.dbo.syssessions
-                )
-                ORDER BY a.run_requested_date DESC;
-                """
-
-                self.logger.debug(f"Running {check_job_activity_query}")
-                rows = self.mssql_conn.sql_query(check_job_activity_query)
-
-                if not self.mssql_conn.lastError and rows:
-                    if rows[0].get("start_execution_date") is not None and rows[0].get("stop_execution_date") is None:
-                        stop_job_query = f"""
-                        EXEC msdb.dbo.sp_stop_job
-                            @job_name = '{self.job_name}';
-                        """
-
-                        self.logger.debug(f"Running {stop_job_query}")
-                        self.mssql_conn.sql_query(stop_job_query)
-
-                        if self.mssql_conn.lastError:
-                            self.logger.fail(f"Error stopping execution job: {self.mssql_conn.lastError}")
-
-                        else:
-                            for _ in range(self.mssql.args.get_output_tries):
-                                rows = self.mssql_conn.sql_query(check_job_activity_query)
-
-                                if self.mssql_conn.lastError:
-                                    break
-
-                                if rows and rows[0].get("stop_execution_date") is not None:
-                                    break
-
-                                sleep(0.5)
-
-                # Deletes the command execution job
-                delete_job_query = f"""
-                IF EXISTS (
-                    SELECT 1 FROM msdb.dbo.sysjobs
-                    WHERE name = '{self.job_name}'
-                )
-                    EXEC msdb.dbo.sp_delete_job @job_name = '{self.job_name}';
-                """
-
-                self.logger.debug(f"Running {delete_job_query}")
-                self.mssql_conn.sql_query(delete_job_query)
-
-                if self.mssql_conn.lastError:
-                    self.logger.fail(f"Error deleting execution job: {self.mssql_conn.lastError}")
-                    return
-
-            # Launch a job that deletes the temporary file
-            cleanup_job_name = f"{self.job_name}_cleanup"
-            escaped_output_file = self.output_file.replace("'", "''")
-
-            try:
-                cleanup_query = f"""
-                EXEC msdb.dbo.sp_add_job
-                    @job_name = '{cleanup_job_name}';
-
-                EXEC msdb.dbo.sp_add_jobstep
-                    @job_name = '{cleanup_job_name}',
-                    @step_name = 'Delete output file',
-                    @subsystem = 'CMDEXEC',
-                    @command = 'cmd.exe /c del /F /Q "{escaped_output_file}"';
-
-                EXEC msdb.dbo.sp_add_jobserver
-                    @job_name = '{cleanup_job_name}';
-
-                EXEC msdb.dbo.sp_start_job
-                    @job_name = '{cleanup_job_name}';
-                """
-
-                self.logger.debug(f"Running {cleanup_query}")
-                self.mssql_conn.sql_query(cleanup_query)
-
-                if self.mssql_conn.lastError:
-                    self.logger.fail(f"Error creating cleanup job ({cleanup_job_name}): {self.mssql_conn.lastError}")
-
-                else:
-                    # Wait for the cleanup job to finish
-                    wait_cleanup_query = f"""
-                    SELECT TOP 1
-                        a.start_execution_date,
-                        a.stop_execution_date
-                    FROM msdb.dbo.sysjobactivity a
-                    JOIN msdb.dbo.sysjobs j ON a.job_id = j.job_id
-                    WHERE j.name = '{cleanup_job_name}'
-                    AND a.session_id = (
-                        SELECT MAX(session_id)
-                        FROM msdb.dbo.syssessions
-                    )
-                    ORDER BY a.run_requested_date DESC;
-                    """
-
-                    cleanup_finished = False
-
-                    for _ in range(self.mssql.args.get_output_tries):
-                        rows = self.mssql_conn.sql_query(wait_cleanup_query)
-
-                        if self.mssql_conn.lastError:
-                            self.logger.fail(f"Error checking cleanup job status: {self.mssql_conn.lastError}")
-                            break
-
-                        if rows and rows[0].get("stop_execution_date") is not None:
-                            cleanup_finished = True
-                            break
-
-                        sleep(0.5)
-
-                    if not cleanup_finished:
-                        self.logger.fail("Cleanup job execution timed out.")
-
-                        stop_cleanup_job_query = f"""
-                        EXEC msdb.dbo.sp_stop_job
-                            @job_name = '{cleanup_job_name}';
-                        """
-
-                        self.logger.debug(f"Running {stop_cleanup_job_query}")
-                        self.mssql_conn.sql_query(stop_cleanup_job_query)
-
-                        if self.mssql_conn.lastError:
-                            self.logger.fail(f"Error stopping cleanup job: {self.mssql_conn.lastError}")
-
-                        else:
-                            for _ in range(self.mssql.args.get_output_tries):
-                                rows = self.mssql_conn.sql_query(wait_cleanup_query)
-
-                                if rows and rows[0].get("stop_execution_date") is not None:
-                                    cleanup_finished = True
-                                    break
-
-                                sleep(0.5)
-
-                    # Deletes the cleanup job
-                    if cleanup_finished:
-                        delete_cleanup_job_query = f"""
-                        IF EXISTS (
-                            SELECT 1 FROM msdb.dbo.sysjobs
-                            WHERE name = '{cleanup_job_name}'
-                        )
-                            EXEC msdb.dbo.sp_delete_job @job_name = '{cleanup_job_name}';
-                        """
-
-                        self.mssql_conn.sql_query(delete_cleanup_job_query)
-
-                        if self.mssql_conn.lastError:
-                            self.logger.fail(f"Error deleting cleanup job: {self.mssql_conn.lastError}")
-
-            except Exception as e:
-                self.logger.fail(f"Error during cleanup: {e}")
+            self.stop_job(self.job_name)
+            self.delete_job(self.job_name)

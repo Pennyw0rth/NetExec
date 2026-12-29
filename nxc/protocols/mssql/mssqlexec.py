@@ -4,7 +4,7 @@ class MSSQLEXEC:
         self.mssql_conn = mssql.conn
         self.logger = mssql.logger
 
-    def execute(self, command, get_output, clr_assembly=None):
+    def execute(self, command, get_output):
         result = ""
 
         self.mssql.backup_and_enable("advanced options")

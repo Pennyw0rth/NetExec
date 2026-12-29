@@ -1,4 +1,6 @@
+from os import path
 from pathlib import Path
+from nxc.paths import DATA_PATH
 from nxc.helpers.misc import gen_random_string
 
 
@@ -11,15 +13,18 @@ class CLREXEC:
         self.procedure_name = f"nxc_mssql_{gen_random_string(10)}"
         self.backuped_options = {}
         self.assembly_hex = None
+        self.classname = "StoredProcedures"
+        self.method = "ExecuteCommand"
+        self.clr_assembly = path.join(DATA_PATH, "mssql_clr", "default_cmd_assembly.dll")
 
-    def execute(self, command, get_output, args=None) -> str:
-        self.classname = getattr(args, "clr_classname", "StoredProcedures")
-        self.method = getattr(args, "clr_method", "ExecuteCommand")
-        self.clr_assembly = getattr(args, "clr_assembly", "")
+    def execute(self, command, get_output):
+        """Returns the command output on success, or None if the assembly never ran (pre-flight failure)."""
+        escaped_command = command.replace("'", "''") if command else ""
+        output = ""
 
         if not Path(self.clr_assembly).is_file():
             self.logger.fail(f"CLR assembly not found: {self.clr_assembly}")
-            return ""
+            return None
 
         with open(self.clr_assembly, "rb") as f:
             data = f.read()
@@ -42,7 +47,7 @@ class CLREXEC:
             self.logger.fail(f"Error trusting assembly: {self.mssql_conn.lastError}")
             self.cleanup()
             self.restore_all()
-            return ""
+            return None
 
         # This try/except is mandatory because we have to make sure what we added is deleted
         # And I have had strange time out once, hence the need
@@ -66,25 +71,27 @@ class CLREXEC:
             if self.mssql_conn.lastError:
                 self.logger.fail(f"Error creating procedure: {self.mssql_conn.lastError}")
 
-            exec_query = f"EXEC [{self.procedure_name}] @cmd = N'{command}';"
+            exec_query = f"EXEC [{self.procedure_name}] @cmd = N'{escaped_command}';"
             self.logger.debug(f"Executing: {exec_query}")
             raw = self.mssql_conn.sql_query(exec_query)
             if self.mssql_conn.lastError:
                 self.logger.fail(f"Error executing procedure: {self.mssql_conn.lastError}")
 
             self.logger.debug(f"Raw results: {raw}")
-            output = ""
             if raw and raw[0]:
                 first_val = next(iter(raw[0].values()))
-                output = first_val.decode("cp850").strip() if isinstance(first_val, bytes) else str(first_val).strip()
-        except Exception:
-            pass
+                if isinstance(first_val, bytes):
+                    output = first_val.decode("cp850").strip()
+                elif first_val is not None:
+                    output = str(first_val).strip()
+        except Exception as e:
+            self.logger.fail(f"Error during clrexec execution: {e}")
         finally:
             self.cleanup()
             self.restore_all()
         return output
 
-    def _cleanup_stale(self):
+    def cleanup_stale(self):
         stale_query = f"""
         DECLARE @asm_name SYSNAME, @proc_name SYSNAME;
         DECLARE cur CURSOR FOR
@@ -108,7 +115,7 @@ class CLREXEC:
         self.logger.debug("Cleaning up stale nxc assemblies")
         self.mssql_conn.sql_query(stale_query)
 
-    def _cleanup(self):
+    def cleanup(self):
         if not self.assembly_hex:
             return
 
