@@ -46,6 +46,7 @@ class mssql(connection):
         self.is_mssql = False
         self.sqlbrowser_enabled = False
         self.no_ntlm = False
+        self.sql_browser_timeout = 1
 
         connection.__init__(self, args, db, host)
 
@@ -72,7 +73,7 @@ class mssql(connection):
             # This check is only run if the nxc.config discover_sql_browser is set to True
             if discover_sql_browser:
                 # Ignore broadcast targets (UDP)
-                self.mssql_instances = self.conn.getInstances(self.args.mssql_timeout)
+                self.mssql_instances = self.conn.getInstances(self.sql_browser_timeout)
                 if len(self.mssql_instances) > 0:
                     self.sqlbrowser_enabled = True
                     self.list_instances()
@@ -181,7 +182,7 @@ class mssql(connection):
         encryption = colored(f"EncryptionReq:{self.encryption}", host_info_colors[0 if self.encryption else 1], attrs=["bold"])
         sqlbrowser = colored(f"SqlBrowser:{self.sqlbrowser_enabled}", host_info_colors[0 if self.sqlbrowser_enabled else 1], attrs=["bold"])
         ntlm = colored(f"(NTLM:{not self.no_ntlm})", host_info_colors[2], attrs=["bold"]) if self.no_ntlm else ""
-        self.logger.display(f"{self.server_os} (name:{self.hostname}) (domain:{self.targetDomain}) ({encryption}) ({sqlbrowser}) ({ntlm})")
+        self.logger.display(f"{self.server_os} (name:{self.hostname}) (domain:{self.targetDomain}) ({encryption}) ({sqlbrowser}) {ntlm}")
 
     @reconnect_mssql
     def kerberos_login(self, domain, username, password="", ntlm_hash="", aesKey="", kdcHost="", useCache=False):
