@@ -9,11 +9,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macOS-latest, macos-26-intel, windows-latest]
+        # Oldest Ubuntu runner: the Linux binary needs at least the glibc of its build host
+        os: [ubuntu-22.04, macOS-latest, macos-26-intel, windows-latest]
         python-version: ["3.14"]
         #python-version: ["3.8", "3.9", "3.10", "3.11"] # for binary builds we only need one version
     steps:
     - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0 # tags are needed for the version number
     - name: NetExec set up python on ${{ matrix.os }}
       uses: actions/setup-python@v5
       with:
