@@ -19,16 +19,24 @@ public class StoredProcedures
 
         Process process = new Process();
         process.StartInfo.FileName = "cmd.exe";
-        // 2>&1 folds stderr into stdout so command errors are returned too.
+        // 2>&1 folds stderr into stdout, but only for the last command of "a & b": the stderr of the others is read below.
         process.StartInfo.Arguments = "/c " + command.Value + " 2>&1";
         process.StartInfo.RedirectStandardOutput = true;
         process.StartInfo.StandardOutputEncoding = oem;
+        process.StartInfo.RedirectStandardError = true;
+        process.StartInfo.StandardErrorEncoding = oem;
         process.StartInfo.UseShellExecute = false;
         process.StartInfo.CreateNoWindow = true;
+
+        // Read stderr asynchronously, a full pipe would block the command while stdout is being read.
+        StringBuilder errors = new StringBuilder();
+        process.ErrorDataReceived += (sender, args) => { if (args.Data != null) errors.AppendLine(args.Data); };
         process.Start();
+        process.BeginErrorReadLine();
 
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
+        output += errors.ToString();
 
         // NVarChar max instead of a fixed 4000 so long output is not truncated.
         SqlDataRecord record = new SqlDataRecord(new SqlMetaData("output", SqlDbType.NVarChar, -1));
