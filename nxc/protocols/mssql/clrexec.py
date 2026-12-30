@@ -75,6 +75,7 @@ class CLREXEC:
             raw = self.mssql_conn.sql_query(exec_query)
             if self.mssql_conn.lastError:
                 self.logger.fail(f"Error executing procedure: {self.mssql_conn.lastError}")
+                return None
 
             if get_output:
                 self.logger.debug(f"Raw results: {raw}")

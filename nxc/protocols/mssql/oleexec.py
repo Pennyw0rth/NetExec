@@ -27,6 +27,9 @@ class OLEEXEC:
         SELECT @path;
         """, "Error resolving temporary directory")
 
+        if self.mssql_conn.lastError:
+            return None
+
         temp_dir = "C:\\Windows\\Temp"
         if raw and raw[0]:
             val = next(iter(raw[0].values()))
@@ -43,6 +46,8 @@ class OLEEXEC:
 
         try:
             self.output_path = self.resolve_output_path()
+            if self.output_path is None:
+                return None
             self.logger.debug(f"Command output path: {self.output_path}")
             escaped_command = command.replace("'", "''")
             escaped_output = self.output_path.replace("'", "''")
@@ -53,6 +58,8 @@ class OLEEXEC:
             EXEC sp_oamethod @shell, 'Run', NULL, 'cmd.exe /c "({escaped_command}) > "{escaped_output}" 2>&1"', 0, 1;
             EXEC sp_oadestroy @shell;
             """, "Error running command via OLE automation")
+            if self.mssql_conn.lastError:
+                return None
 
             if get_output:
                 output = self.read_output(escaped_output)
@@ -91,6 +98,9 @@ class OLEEXEC:
         EXEC sp_OADestroy @stream;
         SELECT @result;
         """, "Error reading command output")
+
+        if self.mssql_conn.lastError:
+            return None
 
         self.logger.debug(f"Raw results from query: {raw}")
         if raw and raw[0]:
