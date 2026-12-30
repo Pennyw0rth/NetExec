@@ -665,6 +665,7 @@ class mssql(connection):
         rows = self.conn.sql_query(check_sql_agent_server_req)
         if self.conn.lastError:
             self.logger.fail(f"Couldn't check if SQL server agent is running: {self.conn.lastError}")
+            return
         if not rows or rows[0]["status"] != 4:
             self.is_sql_server_agent_running = False
         else:
