@@ -649,6 +649,8 @@ class mssql(connection):
 
     def sql_agent(self):
         self.check_if_sql_agent_server_is_running()
+        if self.is_sql_server_agent_running is None:
+            return
         if self.is_sql_server_agent_running is False:
             self.logger.fail("SQL Server Agent not running.")
         else:
@@ -668,6 +670,7 @@ class mssql(connection):
         rows = self.conn.sql_query(check_sql_agent_server_req)
         if self.conn.lastError:
             self.logger.fail(f"Couldn't check if SQL server agent is running: {self.conn.lastError}")
+            self.is_sql_server_agent_running = None
             return
         if not rows or rows[0]["status"] != 4:
             self.is_sql_server_agent_running = False
