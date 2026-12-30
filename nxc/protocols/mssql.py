@@ -476,7 +476,8 @@ class mssql(connection):
             self.conn.sql_query(query)
             data = self.conn.rows
             if not data:
-                self.logger.fail(f'Error reading file "{remote_path}": {self.conn.lastError}')
+                error = self.conn.lastError or "the file is empty"
+                self.logger.fail(f'Error reading file "{remote_path}": {error}')
                 return
             with open(download_path, "wb+") as f:
                 f.write(binascii.unhexlify(data[0]["BulkColumn"]))
