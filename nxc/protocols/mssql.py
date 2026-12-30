@@ -469,7 +469,6 @@ class mssql(connection):
         if remote_path is None and download_path is None:
             remote_path = self.args.get_file[0]
             download_path = self.args.get_file[1]
-        self.logger.display(f'Copying "{remote_path}" to "{download_path}"')
 
         try:
             query = f"SELECT * FROM OPENROWSET(BULK N'{remote_path}', SINGLE_BLOB) rs"
