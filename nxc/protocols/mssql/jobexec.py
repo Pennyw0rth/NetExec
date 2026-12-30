@@ -90,9 +90,9 @@ class JOBEXEC:
         if not log:
             return ""
         try:
-            # SQL Agent decodes the OEM output as ANSI (cp1252 assumed), reverse it to get the original bytes back
-            return b"".join(bytes([ord(char)]) if ord(char) < 256 else char.encode("cp1252") for char in log)
-        except UnicodeEncodeError:
+            # SQL Agent decodes the UTF-8 output as ANSI (cp1252 assumed), reverse it to get the original text back
+            return b"".join(bytes([ord(char)]) if ord(char) < 256 else char.encode("cp1252") for char in log).decode("utf-8")
+        except UnicodeError:
             return log
 
     def failure_message(self, name):
@@ -108,11 +108,12 @@ class JOBEXEC:
             return rows[0]["message"]
         return None
 
-    def execute(self, command, get_output) -> str | bytes | None:
+    def execute(self, command, get_output) -> str | None:
         escaped_command = command.replace("'", "''")
 
         try:
-            if self.create_job(self.job_name, f'cmd.exe /c "{escaped_command}"', get_output):
+            # The output comes in the target's OEM codepage: switch it to UTF-8, see read_output()
+            if self.create_job(self.job_name, f'cmd.exe /c "chcp 65001 > nul & {escaped_command}"', get_output):
                 self.logger.fail(f"Error executing jobexec: {self.mssql_conn.lastError}")
                 return None
 
