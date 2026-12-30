@@ -5,7 +5,7 @@ execution method (`nxc/protocols/mssql/clrexec.py`). It exposes a single
 procedure, `StoredProcedures.ExecuteCommand`, bound as:
 
 ```sql
-CREATE PROCEDURE [<name>] @cmd NVARCHAR(4000)
+CREATE PROCEDURE [<name>] @cmd NVARCHAR(MAX)
     AS EXTERNAL NAME [<assembly>].[StoredProcedures].[ExecuteCommand];
 ```
 

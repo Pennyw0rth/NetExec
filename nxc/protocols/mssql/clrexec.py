@@ -61,7 +61,7 @@ class CLREXEC:
                 return None
 
             create_proc_query = f"""
-            CREATE PROCEDURE [{self.procedure_name}] @cmd NVARCHAR(4000)
+            CREATE PROCEDURE [{self.procedure_name}] @cmd NVARCHAR(MAX)
                 AS EXTERNAL NAME [{self.assembly_name}].[{self.classname}].[{self.method}];
             """
             self.logger.debug(f"Creating procedure: {create_proc_query}")
