@@ -777,18 +777,6 @@ class mssql(connection):
             self.logger.error(f"Error enabling '{option}': {e}")
 
     @requires_admin
-    def backup_and_disable(self, option):
-        try:
-            self.backuped_options[option] = self.is_option_enabled(option)
-            if self.backuped_options[option]:
-                self.logger.debug(f"Option '{option}' is enabled, disabling it.")
-                self.conn.sql_query(f"EXEC master.dbo.sp_configure '{option}', 0;RECONFIGURE;")
-            else:
-                self.logger.debug(f"Option '{option}' is already disabled.")
-        except Exception as e:
-            self.logger.error(f"Error disabling '{option}': {e}")
-
-    @requires_admin
     def restore(self, option):
         try:
             original = self.backuped_options.get(option)

@@ -31,7 +31,6 @@ class CLREXEC:
 
         self.mssql.backup_and_enable("advanced options")
         self.mssql.backup_and_enable("clr enabled")
-        self.mssql.backup_and_disable("clr strict security")
 
         trust_query = f"""
         DECLARE @hash VARBINARY(64);
@@ -118,6 +117,5 @@ class CLREXEC:
             self.logger.error(f"Removing the assembly and the procedure failed, artifacts may remain: {self.mssql_conn.lastError}")
 
     def restore_all(self):
-        self.mssql.restore("clr strict security")
         self.mssql.restore("clr enabled")
         self.mssql.restore("advanced options")

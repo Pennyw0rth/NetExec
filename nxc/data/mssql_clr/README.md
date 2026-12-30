@@ -11,6 +11,8 @@ CREATE PROCEDURE [<name>] @cmd NVARCHAR(MAX)
 
 `ExecuteCommand.cs` is the source for that binary.
 
+The assembly is trusted with `sp_add_trusted_assembly`, which requires SQL Server 2017 or later.
+
 ## Build
 
 Windows, .NET Framework 4.x:
