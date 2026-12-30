@@ -762,3 +762,37 @@ class mssql(connection):
                 is_encrypted = row.get("backup_encryption_status").strip()
                 backup_file_path = row.get("backup_file_path").strip()
                 self.logger.highlight(f"{database_name:<20} {is_encrypted:<15s} {backup_file_path}")
+
+    def list_jobs(self):
+        # https://learn.microsoft.com/en-us/sql/relational-databases/system-tables/dbo-sysjobs-transact-sql
+        self.logger.info("Listing SQL Agent jobs")
+        query = """
+        SELECT
+            j.name AS job_name,
+            s.step_id,
+            s.step_name,
+            s.subsystem,
+            s.command
+        FROM msdb.dbo.sysjobs AS j
+        INNER JOIN msdb.dbo.sysjobsteps AS s
+            ON s.job_id = j.job_id
+        ORDER BY j.name, s.step_id;
+        """
+        rows = self.conn.sql_query(query)
+        if self.conn.lastError:
+            self.logger.fail(f"Error running the SQL query: {self.conn.lastError}")
+            return
+        if not rows:
+            self.logger.fail("No jobs returned")
+            return
+
+        self.logger.display(f"Enumerated {len(rows)} job step(s)")
+        current_job = None
+        for row in rows:
+            job_name = row.get("job_name")
+            if job_name != current_job:
+                current_job = job_name
+                self.logger.highlight(f"Job: {job_name}")
+            self.logger.highlight(f"  Step {row.get('step_id')} [{row.get('subsystem')}] {row.get('step_name')}")
+            for line in (row.get("command") or "").splitlines():
+                self.logger.highlight(f"    {line}")
