@@ -67,9 +67,21 @@ class ssh(connection):
         self.logger.debug(f"Remote version: {self.remote_version}")
         self.db.add_host(self.host, self.port, self.remote_version)
 
-    def create_conn_obj(self):
+    def _close_conn(self):
+        try:
+            if self.conn is not None:
+                self.conn.close()
+        except Exception:
+            pass
+        self.conn = None
+
+    def _new_conn(self):
+        self._close_conn()
         self.conn = paramiko.SSHClient()
         self.conn.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+    def create_conn_obj(self):
+        self._new_conn()
         try:
             self.conn.connect(self.host, port=self.port, timeout=self.args.ssh_timeout, look_for_keys=False, allow_agent=False)
         except AuthenticationException:
@@ -84,6 +96,14 @@ class ssh(connection):
     def plaintext_login(self, username, password, private_key=""):
         self.username = username
         self.password = password
+        # SSHClient.connect() creates a new Transport on every call without closing
+        # the previous one. Reusing one SSHClient across credential attempts leaves
+        # an open pre-auth connection behind for every failed login, until sshd hits
+        # MaxStartups (default 10:30:100) and starts resetting new connections
+        # ("Error reading SSH protocol banner", "Connection reset by peer").
+        # Use a fresh connection per attempt and close it on failure.
+        self._new_conn()
+        success = False
         try:
             if self.args.key_file or private_key:
                 self.logger.debug(f"Logging {self.host} with username: {username}, keyfile: {self.args.key_file}")
@@ -123,6 +143,7 @@ class ssh(connection):
             secret = process_secret(self.password) if not self.args.key_file else f"{process_secret(self.password)} (keyfile: {self.args.key_file})"
             display_shell_access = f"{self.uac}{self.server_os_platform}{' - Shell access!' if self.shell_access else ''}"
             self.logger.success(f"{self.username}:{process_secret(secret)} {self.mark_pwned()} {highlight(display_shell_access)}")
+            success = True
             return True
         except AuthenticationException as e:
             if "Private key file is encrypted" in str(e):
@@ -149,7 +170,9 @@ class ssh(connection):
             self.logger.fail(f"{username}:{process_secret(password)} Connection timed out")
         except Exception as e:
             self.logger.exception(e)
-            self.conn.close()
+        finally:
+            if not success:
+                self._close_conn()
         return False
 
     def check_shell(self, cred_id):
