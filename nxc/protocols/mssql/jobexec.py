@@ -112,7 +112,7 @@ class JOBEXEC:
         escaped_command = command.replace("'", "''")
 
         try:
-            if self.create_job(self.job_name, escaped_command, get_output):
+            if self.create_job(self.job_name, f'cmd.exe /c "{escaped_command}"', get_output):
                 self.logger.fail(f"Error executing jobexec: {self.mssql_conn.lastError}")
                 return None
 
