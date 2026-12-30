@@ -108,7 +108,7 @@ class OLEEXEC:
             if val is not None:
                 # impacket returns VARBINARY as a hex string; mssql.clean_output decodes the bytes with --codec
                 return bytes.fromhex(val) if isinstance(val, str) else val
-        return ""
+        return None
 
     def cleanup(self):
         if not self.output_path:

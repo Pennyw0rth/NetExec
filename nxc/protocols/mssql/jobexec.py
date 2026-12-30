@@ -8,8 +8,7 @@ class JOBEXEC:
         self.mssql_conn = mssql.conn
         self.logger = mssql.logger
         self.job_name = f"nxc_mssql_{gen_random_string(10)}"
-        # Budget for polling job completion (independent of --get-output-tries, which only sizes output reads)
-        self.wait_tries = 120
+        # Seconds between polls; --get-output-tries sizes how many polls wait for the job to finish
         self.poll_interval = 0.5
 
     def run_query(self, query):
@@ -45,7 +44,7 @@ class JOBEXEC:
 
     def wait_job(self, name):
         """Poll until the job reports a stop date. Returns True if it finished in time."""
-        for _ in range(self.wait_tries):
+        for _ in range(self.mssql.args.get_output_tries):
             row = self.job_activity(name)
             if self.mssql_conn.lastError:
                 return False
@@ -82,16 +81,14 @@ class JOBEXEC:
         JOIN msdb.dbo.sysjobs j ON s.job_id = j.job_id
         WHERE j.name = '{name}' AND s.step_id = 1;
         """
-        for _ in range(self.mssql.args.get_output_tries):
-            rows = self.run_query(read_output_query)
-            if not self.mssql_conn.lastError:
-                # A successful step with no stdout writes no log row; treat the absence as empty output.
-                # Non-ASCII output can be corrupted here: SQL Agent decodes the process' OEM bytes with the server
-                # ANSI codepage when storing the NVARCHAR log, so the original bytes are already lost by read time.
-                return (rows[0]["log"] or "") if rows else ""
-            sleep(self.poll_interval)
-        self.logger.fail(f"Error retrieving job output: {self.mssql_conn.lastError}")
-        return None
+        rows = self.run_query(read_output_query)
+        if self.mssql_conn.lastError:
+            self.logger.fail(f"Error retrieving job output: {self.mssql_conn.lastError}")
+            return None
+        # A successful step with no stdout writes no log row; treat the absence as empty output.
+        # Non-ASCII output can be corrupted here: SQL Agent decodes the process' OEM bytes with the server
+        # ANSI codepage when storing the NVARCHAR log, so the original bytes are already lost by read time.
+        return (rows[0]["log"] or "") if rows else ""
 
     def failure_message(self, name):
         """Agent status message when the step is marked failed (run_status != 1), else None; used when no step log was written."""
