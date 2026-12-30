@@ -220,8 +220,7 @@ class DPAPITriage:
 
         def credential_callback(credential):
             tag = "CREDENTIAL"
-            line = f"[{credential.winuser}][{tag}] {credential.target} - {credential.username}:{credential.password}"
-            self.log_secret(line)
+            self.log_secret(f"[{credential.winuser}][{tag}] {credential.target} - {credential.username}:{credential.password}")
             self.connection.db.add_dpapi_secrets(
                 self.target.address,
                 tag,
@@ -255,8 +254,7 @@ class DPAPITriage:
         def browser_callback(secret):
             if isinstance(secret, LoginData):
                 secret_url = secret.url + " -" if secret.url != "" else "-"
-                line = f"[{secret.winuser}][{secret.browser.upper()}] {secret_url} {secret.username}:{secret.password}"
-                self.log_secret(line)
+                self.log_secret(f"[{secret.winuser}][{secret.browser.upper()}] {secret_url} {secret.username}:{secret.password}")
                 self.connection.db.add_dpapi_secrets(
                     self.target.address,
                     secret.browser.upper(),
@@ -266,8 +264,7 @@ class DPAPITriage:
                     secret.url,
                 )
             elif isinstance(secret, GoogleRefreshToken):
-                line = f"[{secret.winuser}][{secret.browser.upper()}] Google Refresh Token: {secret.service}:{secret.token}"
-                self.log_secret(line)
+                self.log_secret(f"[{secret.winuser}][{secret.browser.upper()}] Google Refresh Token: {secret.service}:{secret.token}")
                 self.connection.db.add_dpapi_secrets(
                     self.target.address,
                     secret.browser.upper(),
@@ -277,8 +274,7 @@ class DPAPITriage:
                     "Google Refresh Token",
                 )
             elif isinstance(secret, Cookie):
-                line = f"[{secret.winuser}][{secret.browser.upper()}] {secret.host}{secret.path} - {secret.cookie_name}:{secret.cookie_value}"
-                self.log_secret(line)
+                self.log_secret(f"[{secret.winuser}][{secret.browser.upper()}] {secret.host}{secret.path} - {secret.cookie_name}:{secret.cookie_value}")
 
         try:
             browser_triage = BrowserTriage(target=self.target, conn=self.conn, masterkeys=masterkeys, per_secret_callback=browser_callback)
@@ -291,8 +287,7 @@ class DPAPITriage:
             tag = "IEX"
             if secret.type == "Internet Explorer":
                 resource = secret.resource + " -" if secret.resource != "" else "-"
-                line = f"[{secret.winuser}][{tag}] {resource} - {secret.username}:{secret.password}"
-                self.log_secret(line)
+                self.log_secret(f"[{secret.winuser}][{tag}] {resource} - {secret.username}:{secret.password}")
                 self.connection.db.add_dpapi_secrets(
                     self.target.address,
                     tag,
@@ -313,8 +308,7 @@ class DPAPITriage:
         def firefox_callback(secret, tag="FIREFOX"):
             if isinstance(secret, FirefoxData):
                 url = secret.url + " -" if secret.url != "" else "-"
-                line = f"[{secret.winuser}][{tag}] {url} {secret.username}:{secret.password}"
-                self.log_secret(line)
+                self.log_secret(f"[{secret.winuser}][{tag}] {url} {secret.username}:{secret.password}")
                 self.connection.db.add_dpapi_secrets(
                     self.target.address,
                     tag,
@@ -324,8 +318,7 @@ class DPAPITriage:
                     secret.url,
                 )
             elif isinstance(secret, FirefoxCookie):
-                line = f"[{secret.winuser}][{tag}] {secret.host}{secret.path} {secret.cookie_name}:{secret.cookie_value}"
-                self.log_secret(line)
+                self.log_secret(f"[{secret.winuser}][{tag}] {secret.host}{secret.path} {secret.cookie_name}:{secret.cookie_value}")
 
         try:
             # Collect Firefox stored secrets
@@ -363,8 +356,7 @@ class DPAPITriage:
             if isinstance(secret, SCCMCred):
                 tag = "NAA Account"
                 username, password = decode_secret(secret.username), decode_secret(secret.password)
-                line = f"[{tag}] {username}:{password}"
-                self.log_secret(line)
+                self.log_secret(f"[{tag}] {username}:{password}")
                 self.connection.db.add_dpapi_secrets(
                     self.target.address,
                     f"SCCM - {tag}",
@@ -376,8 +368,7 @@ class DPAPITriage:
             elif isinstance(secret, SCCMSecret):
                 tag = "Task sequences secret"
                 task_secret = decode_secret(secret.secret)
-                line = f"[{tag}] {task_secret}"
-                self.log_secret(line)
+                self.log_secret(f"[{tag}] {task_secret}")
                 self.connection.db.add_dpapi_secrets(
                     self.target.address,
                     f"SCCM - {tag}",
@@ -389,8 +380,7 @@ class DPAPITriage:
             elif isinstance(secret, SCCMCollection):
                 tag = "Collection Variable"
                 variable, value = decode_secret(secret.variable), decode_secret(secret.value)
-                line = f"[{tag}] {variable}:{value}"
-                self.log_secret(line)
+                self.log_secret(f"[{tag}] {variable}:{value}")
                 self.connection.db.add_dpapi_secrets(
                     self.target.address,
                     f"SCCM - {tag}",
@@ -459,8 +449,7 @@ class DPAPITriage:
                 if dc_conn.is_admin():
                     self.connection.logger.success("User is Domain Administrator, exporting domain backupkey...")
                     backupkey_triage = BackupkeyTriage(target=dc_target, conn=dc_conn)
-                    backupkey = backupkey_triage.triage_backupkey()
-                    pvkbytes = backupkey.backupkey_v2
+                    pvkbytes = backupkey_triage.triage_backupkey().backupkey_v2
                     self.connection.db.add_domain_backupkey(self.connection.domain, pvkbytes)
                 else:
                     self.connection.no_da = False
