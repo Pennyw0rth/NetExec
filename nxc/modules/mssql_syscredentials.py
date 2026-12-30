@@ -222,7 +222,7 @@ class NXCModule:
                 elif tag == "DMK" and len(parts) >= 4:
                     inst, db, blob = parts[1], parts[2], parts[3]
                     if blob != "-":
-                        dmks[(inst, db)] = self.decrypt_dmk(keys[inst], bytes.fromhex(blob))
+                        dmks[inst, db] = self.decrypt_dmk(keys[inst], bytes.fromhex(blob))
                 elif tag == "DSC" and len(parts) >= 6:
                     inst, db, name, identity, blob = parts[1], parts[2], parts[3], parts[4], parts[5]
                     dmk = dmks.get((inst, db))
