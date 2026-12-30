@@ -445,9 +445,7 @@ class mssql(connection):
             self.backup_and_enable("advanced options")
             self.backup_and_enable("Ole Automation Procedures")
             hexdata = data.hex()
-            self.logger.debug(f"Hex data to write to file: {hexdata}")
             query = f"DECLARE @ob INT;EXEC sp_OACreate 'ADODB.Stream', @ob OUTPUT;EXEC sp_OASetProperty @ob, 'Type', 1;EXEC sp_OAMethod @ob, 'Open';EXEC sp_OAMethod @ob, 'Write', NULL, 0x{hexdata};EXEC sp_OAMethod @ob, 'SaveToFile', NULL, '{remote_path}', 2;EXEC sp_OAMethod @ob, 'Close';EXEC sp_OADestroy @ob;"
-            self.logger.debug(f"Executing query: {query}")
             self.conn.sql_query(query)
         finally:
             self.restore("Ole Automation Procedures")
@@ -478,7 +476,6 @@ class mssql(connection):
             self.logger.debug(f"Executing query: {query}")
             self.conn.sql_query(query)
             data = self.conn.rows
-            self.logger.debug(f"Get file returned: {data}")
             with open(download_path, "wb+") as f:
                 f.write(binascii.unhexlify(data[0]["BulkColumn"]))
             self.logger.success(f'File "{remote_path}" was downloaded to "{download_path}"')
