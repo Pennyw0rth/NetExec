@@ -56,7 +56,7 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
 
     seq_set(authenticator, "cname", client_name.components_to_asn1)
 
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.UTC)
     authenticator["cusec"] = now.microsecond
     authenticator["ctime"] = KerberosTime.to_asn1(now)
 
@@ -131,7 +131,7 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
     seq_set(req_body, "sname", server_name.components_to_asn1)
     req_body["realm"] = str(decoded_tgt["crealm"])
 
-    now = datetime.datetime.utcnow() + datetime.timedelta(days=1)
+    now = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
 
     req_body["till"] = KerberosTime.to_asn1(now)
     req_body["nonce"] = random.getrandbits(31)
@@ -196,7 +196,7 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
 
     seq_set(authenticator, "cname", client_name.components_to_asn1)
 
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.UTC)
     authenticator["cusec"] = now.microsecond
     authenticator["ctime"] = KerberosTime.to_asn1(now)
 
@@ -248,7 +248,7 @@ def kerberos_login_with_S4U(domain, hostname, username, password, nthash, lmhash
     my_ticket = ticket.to_asn1(TicketAsn1())
     seq_set_iter(req_body, "additional-tickets", (my_ticket,))
 
-    now = datetime.datetime.utcnow() + datetime.timedelta(days=1)
+    now = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
 
     req_body["till"] = KerberosTime.to_asn1(now)
     req_body["nonce"] = random.getrandbits(31)
