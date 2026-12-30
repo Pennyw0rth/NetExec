@@ -475,6 +475,9 @@ class mssql(connection):
             self.logger.debug(f"Executing query: {query}")
             self.conn.sql_query(query)
             data = self.conn.rows
+            if not data:
+                self.logger.fail(f'Error reading file "{remote_path}": {self.conn.lastError}')
+                return
             with open(download_path, "wb+") as f:
                 f.write(binascii.unhexlify(data[0]["BulkColumn"]))
             self.logger.success(f'File "{remote_path}" was downloaded to "{download_path}"')
