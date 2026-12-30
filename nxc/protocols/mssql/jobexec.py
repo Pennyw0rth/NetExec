@@ -54,22 +54,6 @@ class JOBEXEC:
             sleep(self.poll_interval)
         return False
 
-    def job_succeeded(self, name):
-        rows = self.run_query(f"""
-        SELECT TOP 1 run_status, message
-        FROM msdb.dbo.sysjobhistory h
-        JOIN msdb.dbo.sysjobs j ON h.job_id = j.job_id
-        WHERE j.name = '{name}' AND h.step_id = 1
-        ORDER BY h.instance_id DESC;
-        """)
-        if self.mssql_conn.lastError or not rows:
-            self.logger.fail(f"Error retrieving job status: {self.mssql_conn.lastError}")
-            return False
-        if rows[0]["run_status"] != 1:
-            self.logger.fail(f"Command execution job failed: {rows[0]['message']}")
-            return False
-        return True
-
     def stop_job(self, name):
         """Stop the job if it is still running, then wait for it to settle."""
         row = self.job_activity(name)
@@ -109,6 +93,19 @@ class JOBEXEC:
         self.logger.fail(f"Error retrieving job output: {self.mssql_conn.lastError}")
         return None
 
+    def failure_message(self, name):
+        """Agent status message when the step is marked failed (run_status != 1), else None; used when no step log was written."""
+        rows = self.run_query(f"""
+        SELECT TOP 1 run_status, message
+        FROM msdb.dbo.sysjobhistory h
+        JOIN msdb.dbo.sysjobs j ON h.job_id = j.job_id
+        WHERE j.name = '{name}' AND h.step_id = 1
+        ORDER BY h.instance_id DESC;
+        """)
+        if not self.mssql_conn.lastError and rows and rows[0]["run_status"] != 1:
+            return rows[0]["message"]
+        return None
+
     def execute(self, command, get_output) -> str | None:
         escaped_command = command.replace("'", "''")
 
@@ -121,13 +118,16 @@ class JOBEXEC:
                 self.logger.fail("Job execution timed out.")
                 return None
 
-            if not self.job_succeeded(self.job_name):
-                return None
-
+            # A non-zero exit code marks the Agent step as failed but still writes its output to the step log,
+            # so read and return it like the other methods instead of treating the exit code as a jobexec error.
             if not get_output:
                 return ""
 
-            return self.read_output(self.job_name)
+            output = self.read_output(self.job_name)
+            if output == "":
+                # No step log: a launch failure writes none, so surface the Agent status message instead
+                return self.failure_message(self.job_name) or ""
+            return output
 
         finally:
             self.stop_job(self.job_name)
