@@ -43,7 +43,6 @@ class mssql(connection):
         self.os_arch = None
         self.lmhash = ""
         self.nthash = ""
-        self.is_mssql = False
         self.sqlbrowser_enabled = False
         self.no_ntlm = False
         self.sql_browser_timeout = 1
@@ -73,10 +72,13 @@ class mssql(connection):
             # This check is only run if the nxc.config discover_sql_browser is set to True
             if discover_sql_browser:
                 # Ignore broadcast targets (UDP)
-                self.mssql_instances = self.conn.getInstances(self.sql_browser_timeout)
-                if len(self.mssql_instances) > 0:
-                    self.sqlbrowser_enabled = True
-                    self.list_instances()
+                try:
+                    self.mssql_instances = self.conn.getInstances(self.sql_browser_timeout)
+                    if len(self.mssql_instances) > 0:
+                        self.sqlbrowser_enabled = True
+                        self.list_instances()
+                except OSError as e:
+                    self.logger.debug(f"Error querying the SQL Browser on host: {self.host}, reason: {e}")
 
             with contextlib.suppress(Exception):
                 self.conn.disconnect()
@@ -131,9 +133,10 @@ class mssql(connection):
             login["Length"] = len(login.getData())
 
             # Get number of mssql instance
-            self.mssql_instances = self.conn.getInstances(self.args.mssql_timeout)
-            if len(self.mssql_instances) > 0:
-                self.sqlbrowser_enabled = True
+            if discover_sql_browser:
+                self.mssql_instances = self.conn.getInstances(self.sql_browser_timeout)
+                if len(self.mssql_instances) > 0:
+                    self.sqlbrowser_enabled = True
 
             # Send the NTLMSSP Negotiate or SQL Auth Packet
             self.conn.sendTDS(tds.TDS_LOGIN7, login.getData())
@@ -313,7 +316,7 @@ class mssql(connection):
             # Get information about instances
             self.logger.highlight(f"{'Instance name':<20} {'Port':<5} {'Named pipe':<30} {'Version'}")
             self.logger.highlight(f"{'-------------':<20} {'----':<5} {'----------':<30} {'-------'}")
-            for index, instance in enumerate(self.mssql_instances):
+            for _index, instance in enumerate(self.mssql_instances):
                 instance_name = instance.get("InstanceName")
                 instance_port = instance.get("tcp", "")
                 instance_np = instance.get("np", "")
@@ -321,9 +324,6 @@ class mssql(connection):
                     instance_np = instance.get("np", "").split("pipe\\")[1]
                 instance_version = instance.get("Version", "")
                 self.logger.highlight(f"{instance_name:<20} {instance_port:<5} {instance_np:<30} {instance_version}")
-                #self.logger.success(f"#{index} {instance_name} (port:{instance_port}) (np:{instance_np}) (version:{instance_version})")
-        else:
-            self.logger.fail("No instance to enumerate")
 
     def query(self):
         if self.conn.lastError:
