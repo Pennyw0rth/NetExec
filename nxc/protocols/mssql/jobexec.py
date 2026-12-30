@@ -91,9 +91,18 @@ class JOBEXEC:
             return ""
         try:
             # SQL Agent decodes the UTF-8 output as ANSI (cp1252 assumed), reverse it to get the original text back
-            return b"".join(bytes([ord(char)]) if ord(char) < 256 else char.encode("cp1252") for char in log).decode("utf-8")
-        except UnicodeError:
+            raw = b"".join(bytes([ord(char)]) if ord(char) < 256 else char.encode("cp1252") for char in log)
+        except UnicodeEncodeError:
             return log
+
+        lines = []
+        for line in raw.splitlines():
+            try:
+                lines.append(line.decode("utf-8"))
+            except UnicodeDecodeError:
+                # Some programs (ping) ignore chcp and still write in the OEM codepage
+                lines.append(line.decode("cp850"))
+        return "\n".join(lines)
 
     def failure_message(self, name):
         """Agent status message when the step is marked failed (run_status != 1), else None; used when no step log was written."""
