@@ -102,6 +102,8 @@ class JOBEXEC:
             rows = self.run_query(read_output_query)
             if not self.mssql_conn.lastError:
                 # A successful step with no stdout writes no log row; treat the absence as empty output.
+                # Non-ASCII output can be corrupted here: SQL Agent decodes the process' OEM bytes with the server
+                # ANSI codepage when storing the NVARCHAR log, so the original bytes are already lost by read time.
                 return (rows[0]["log"] or "") if rows else ""
             sleep(self.poll_interval)
         self.logger.fail(f"Error retrieving job output: {self.mssql_conn.lastError}")
