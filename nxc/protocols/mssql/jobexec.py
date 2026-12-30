@@ -86,9 +86,14 @@ class JOBEXEC:
             self.logger.fail(f"Error retrieving job output: {self.mssql_conn.lastError}")
             return None
         # A successful step with no stdout writes no log row; treat the absence as empty output.
-        # Non-ASCII output can be corrupted here: SQL Agent decodes the process' OEM bytes with the server
-        # ANSI codepage when storing the NVARCHAR log, so the original bytes are already lost by read time.
-        return (rows[0]["log"] or "") if rows else ""
+        log = (rows[0]["log"] or "") if rows else ""
+        if not log:
+            return ""
+        try:
+            # SQL Agent decodes the OEM output as ANSI (cp1252 assumed), reverse it to get the original bytes back
+            return b"".join(bytes([ord(char)]) if ord(char) < 256 else char.encode("cp1252") for char in log)
+        except UnicodeEncodeError:
+            return log
 
     def failure_message(self, name):
         """Agent status message when the step is marked failed (run_status != 1), else None; used when no step log was written."""
@@ -103,7 +108,7 @@ class JOBEXEC:
             return rows[0]["message"]
         return None
 
-    def execute(self, command, get_output) -> str | None:
+    def execute(self, command, get_output) -> str | bytes | None:
         escaped_command = command.replace("'", "''")
 
         try:
