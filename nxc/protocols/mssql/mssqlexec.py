@@ -27,4 +27,7 @@ class MSSQLEXEC:
         self.mssql.restore("xp_cmdshell")
         self.mssql.restore("advanced options")
 
+        if not get_output:
+            return ""
+
         return result
