@@ -71,7 +71,6 @@ class mssql(connection):
             # Even if the TCP connection failed, we still check whether the SQL Browser is running
             # This check is only run if the nxc.config discover_sql_browser is set to True
             if discover_sql_browser:
-                # Ignore broadcast targets (UDP)
                 try:
                     self.mssql_instances = self.conn.getInstances(self.sql_browser_timeout)
                     if len(self.mssql_instances) > 0:
