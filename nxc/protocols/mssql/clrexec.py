@@ -25,6 +25,11 @@ class CLREXEC:
             self.logger.fail(f"CLR assembly not found: {self.clr_assembly}")
             return None
 
+        # sp_add_trusted_assembly does not exist before SQL Server 2017 (14.x)
+        if int(self.mssql.version.split(".")[0]) < 14:
+            self.logger.fail("clrexec requires SQL Server 2017 or later")
+            return None
+
         with open(self.clr_assembly, "rb") as f:
             data = f.read()
         self.assembly_hex = f"0x{data.hex()}"
