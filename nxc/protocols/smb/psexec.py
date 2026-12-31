@@ -90,6 +90,15 @@ class PSEXEC:
         return s.openFile(tid, pipe, accessMask, creationOption=0x40, fileAttributes=0x80)
 
     def execute(self, command, output=False):
+        # PSEXESVC runs the child with a console attached, so PowerShell (and other console-host programs) write
+        # their output to that console rather than to the redirected stdout pipe, and it is lost. Piping through an
+        # external passthrough (more) forces stdout and stderr onto a pipe that reaches the service, capturing them
+        # without writing anything to disk. Plain external commands already inherit the stdout handle, so this is harmless.
+        command_line = f"/c {command} 2>&1 | more" if output else f"/c {command}"
+        if len(command_line.encode("utf-16le")) > 518:
+            self.logger.fail("Command line too long for PSEXESVC: it exceeds the fixed Arguments field (~259 characters, output-capture wrapper included)")
+            return b""
+
         dce = self.rpctransport.get_dce_rpc()
         try:
             dce.connect()
@@ -135,7 +144,7 @@ class PSEXEC:
             random_string = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(8))
             init["Computer"] = random_string.encode("utf-16le").ljust(520, b"\0")
             init["Command"] = "cmd.exe".encode("utf-16le").ljust(520, b"\0")
-            init["Arguments"] = f"/c {command}".encode("utf-16le").ljust(520, b"\0")
+            init["Arguments"] = command_line.encode("utf-16le").ljust(520, b"\0")
             init["OthersOptions"] = "".encode("utf-16le").ljust(16385, b"\0")
             init["Interactif"] = bytes.fromhex("00")
             init["RestrictedToken"] = bytes.fromhex("00")
