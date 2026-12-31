@@ -54,13 +54,13 @@ class NXCModule:
             self.path = module_options["PATH"]
         else:
             context.log.fail("Please provide the path of the registry to query (PATH)")
-            return
+            return False
 
         if module_options and "KEY" in module_options:
             self.key = module_options["KEY"]
         else:
             context.log.fail("Please provide the registry key to query (KEY)")
-            return
+            return False
 
         if "VALUE" in module_options:
             self.value = module_options["VALUE"]
@@ -71,10 +71,10 @@ class NXCModule:
                         self.value = int(self.value)
                     except Exception as e:
                         context.log.fail(f"Invalid registry value: {self.value}: {e}")
-                        return
+                        return False
                 if self.type_name not in self.REG_TYPES:
                     context.log.fail(f"Invalid registry value type specified: {self.type_name}")
-                    return
+                    return False
                 self.type = self.REG_TYPES[self.type_name]
             else:
                 self.type_name = "REG_SZ"
