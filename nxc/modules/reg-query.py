@@ -155,15 +155,19 @@ class NXCModule:
         except Exception as e:
             context.log.fail(f"Error: {e}")
 
+    def sql_literal(self, text):
+        return "N'" + text.replace("'", "''") + "'"
+
     def _registry_mssql(self, context, connection, hive, subpath, key):
+        target = f"{self.sql_literal(hive)}, {self.sql_literal(subpath)}, {self.sql_literal(key)}"
         if self.delete:
-            query = f"EXEC xp_regread N'{hive}', N'{subpath}', N'{key}';"
+            query = f"EXEC xp_regread {target};"
             rows = connection.conn.sql_query(query)
             if not rows:
                 context.log.fail(f"Registry key {key} does not exist")
                 return
 
-            query = f"EXEC xp_regdeletevalue N'{hive}', N'{subpath}', N'{key}';"
+            query = f"EXEC xp_regdeletevalue {target};"
             connection.conn.sql_query(query)
             if connection.conn.lastError:
                 context.log.fail(f"Failed to call xp_regdeletevalue: {connection.conn.lastError}")
@@ -174,8 +178,8 @@ class NXCModule:
 
         if self.value is not None:
             # xp_regwrite wants an integer literal for REG_DWORD, a quoted one fails with "REG_DWORD value mismatch"
-            value_literal = str(self.value) if self.type_name == "REG_DWORD" else f"N'{self.value}'"
-            query = f"EXEC xp_regwrite N'{hive}', N'{subpath}', N'{key}', N'{self.type_name}', {value_literal};"
+            value_literal = str(self.value) if self.type_name == "REG_DWORD" else self.sql_literal(self.value)
+            query = f"EXEC xp_regwrite {target}, N'{self.type_name}', {value_literal};"
             connection.conn.sql_query(query)
             if connection.conn.lastError:
                 context.log.fail(f"Failed to call xp_regwrite: {connection.conn.lastError}")
@@ -184,7 +188,7 @@ class NXCModule:
                 context.log.success(f"Registry value {key} set to {self.value}")
             return
 
-        query = f"EXEC xp_regread N'{hive}', N'{subpath}', N'{key}';"
+        query = f"EXEC xp_regread {target};"
         rows = connection.conn.sql_query(query)
         if connection.conn.lastError:
             context.log.fail(f"Failed to call xp_regread: {connection.conn.lastError}")
