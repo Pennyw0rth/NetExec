@@ -100,56 +100,54 @@ class NXCModule:
         return None, None
 
     def _registry_smb(self, context, connection, hive, subpath, key):
-        remote_ops = RemoteOperations(connection.conn, False)
-        remote_ops.enableRegistry()
         try:
-            hive_openers = {
-                "HKEY_LOCAL_MACHINE": rrp.hOpenLocalMachine,
-                "HKEY_CURRENT_USER": rrp.hOpenCurrentUser,
-                "HKEY_CLASSES_ROOT": rrp.hOpenClassesRoot,
-            }
-            if hive not in hive_openers:
-                context.log.fail(f"Unsupported registry hive: {hive}")
-                return
-            ans = hive_openers[hive](remote_ops._RemoteOperations__rrp)
-            reg_handle = ans["phKey"]
-            ans = rrp.hBaseRegOpenKey(remote_ops._RemoteOperations__rrp, reg_handle, subpath)
-            key_handle = ans["phkResult"]
-
-            if self.delete:
-                try:
-                    rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
-                except Exception as e:
-                    context.log.fail(f"Registry key {key} does not exist: {e}")
+            with RemoteOperations(connection.conn, False) as remote_ops:
+                remote_ops.enableRegistry()
+                hive_openers = {
+                    "HKEY_LOCAL_MACHINE": rrp.hOpenLocalMachine,
+                    "HKEY_CURRENT_USER": rrp.hOpenCurrentUser,
+                    "HKEY_CLASSES_ROOT": rrp.hOpenClassesRoot,
+                }
+                if hive not in hive_openers:
+                    context.log.fail(f"Unsupported registry hive: {hive}")
                     return
-                rrp.hBaseRegDeleteValue(remote_ops._RemoteOperations__rrp, key_handle, key)
-                context.log.success(f"Registry key {key} has been deleted successfully")
+                ans = hive_openers[hive](remote_ops._RemoteOperations__rrp)
+                reg_handle = ans["phKey"]
+                ans = rrp.hBaseRegOpenKey(remote_ops._RemoteOperations__rrp, reg_handle, subpath)
+                key_handle = ans["phkResult"]
+
+                if self.delete:
+                    try:
+                        rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
+                    except Exception as e:
+                        context.log.fail(f"Registry key {key} does not exist: {e}")
+                        return
+                    rrp.hBaseRegDeleteValue(remote_ops._RemoteOperations__rrp, key_handle, key)
+                    context.log.success(f"Registry key {key} has been deleted successfully")
+                    rrp.hBaseRegCloseKey(remote_ops._RemoteOperations__rrp, key_handle)
+                    return
+
+                if self.value is not None:
+                    try:
+                        _, reg_value = rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
+                        context.log.highlight(f"Key {key} exists with value {reg_value}")
+                    except Exception:
+                        pass
+                    rrp.hBaseRegSetValue(remote_ops._RemoteOperations__rrp, key_handle, key, self.type, self.value)
+                    context.log.success(f"Key {key} has been set to {self.value}")
+                else:
+                    try:
+                        _, reg_value = rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
+                        context.log.highlight(f"{key}: {reg_value}")
+                    except Exception:
+                        if not self.delete:
+                            context.log.fail(f"Registry key {key} does not exist")
+
                 rrp.hBaseRegCloseKey(remote_ops._RemoteOperations__rrp, key_handle)
-                return
-
-            if self.value is not None:
-                try:
-                    _, reg_value = rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
-                    context.log.highlight(f"Key {key} exists with value {reg_value}")
-                except Exception:
-                    pass
-                rrp.hBaseRegSetValue(remote_ops._RemoteOperations__rrp, key_handle, key, self.type, self.value)
-                context.log.success(f"Key {key} has been set to {self.value}")
-            else:
-                try:
-                    _, reg_value = rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
-                    context.log.highlight(f"{key}: {reg_value}")
-                except Exception:
-                    if not self.delete:
-                        context.log.fail(f"Registry key {key} does not exist")
-
-            rrp.hBaseRegCloseKey(remote_ops._RemoteOperations__rrp, key_handle)
         except DCERPCException as e:
             context.log.fail(f"DCERPC Error: {e}")
         except Exception as e:
             context.log.fail(f"Error: {e}")
-        finally:
-            remote_ops.finish()
 
     def _registry_mssql(self, context, connection, hive, subpath, key):
         if self.delete:
