@@ -137,17 +137,16 @@ class NXCModule:
                     try:
                         _, reg_value = rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
                         context.log.highlight(f"Key {key} exists with value {reg_value}")
-                    except Exception:
-                        pass
+                    except DCERPCException as e:
+                        context.log.debug(f"Value {key} does not exist yet: {e}")
                     rrp.hBaseRegSetValue(remote_ops._RemoteOperations__rrp, key_handle, key, self.type, self.value)
                     context.log.success(f"Key {key} has been set to {self.value}")
                 else:
                     try:
                         _, reg_value = rrp.hBaseRegQueryValue(remote_ops._RemoteOperations__rrp, key_handle, key)
                         context.log.highlight(f"{key}: {reg_value}")
-                    except Exception:
-                        if not self.delete:
-                            context.log.fail(f"Registry key {key} does not exist")
+                    except DCERPCException:
+                        context.log.fail(f"Registry key {key} does not exist")
 
                 rrp.hBaseRegCloseKey(remote_ops._RemoteOperations__rrp, key_handle)
         except DCERPCException as e:
