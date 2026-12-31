@@ -23,6 +23,8 @@ class NXCModule:
         "REG_MULTI_SZ": rrp.REG_MULTI_SZ,
         "REG_QWORD": rrp.REG_QWORD,
     }
+    # xp_regwrite rejects the other types ("Registry Type Invalid") or silently ignores them (REG_BINARY)
+    MSSQL_REG_TYPES = ["REG_SZ", "REG_DWORD"]
 
     def __init__(self, context=None, module_options=None):
         self.context = context
@@ -42,6 +44,7 @@ class NXCModule:
                 Will add a new registry key if the registry key does not already exist
         TYPE    Type of registry to modify, add or delete. Default type : REG_SZ.
                 Type supported: REG_NONE, REG_SZ, REG_EXPAND_SZ, REG_BINARY, REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_LINK, REG_MULTI_SZ, REG_QWORD
+                Only REG_SZ and REG_DWORD are supported over MSSQL
         DELETE  If set to True, delete a registry key if it does exist
         """
         self.path = None
@@ -74,6 +77,9 @@ class NXCModule:
                         return False
                 if self.type_name not in self.REG_TYPES:
                     context.log.fail(f"Invalid registry value type specified: {self.type_name}")
+                    return False
+                if context.protocol == "mssql" and self.type_name not in self.MSSQL_REG_TYPES:
+                    context.log.fail(f"Registry value type {self.type_name} is not supported over MSSQL, use one of: {', '.join(self.MSSQL_REG_TYPES)}")
                     return False
                 self.type = self.REG_TYPES[self.type_name]
             else:
@@ -167,7 +173,9 @@ class NXCModule:
             return
 
         if self.value is not None:
-            query = f"EXEC xp_regwrite N'{hive}', N'{subpath}', N'{key}', N'{self.type_name}', N'{self.value!s}';"
+            # xp_regwrite wants an integer literal for REG_DWORD, a quoted one fails with "REG_DWORD value mismatch"
+            value_literal = str(self.value) if self.type_name == "REG_DWORD" else f"N'{self.value}'"
+            query = f"EXEC xp_regwrite N'{hive}', N'{subpath}', N'{key}', N'{self.type_name}', {value_literal};"
             connection.conn.sql_query(query)
             if connection.conn.lastError:
                 context.log.fail(f"Failed to call xp_regwrite: {connection.conn.lastError}")
