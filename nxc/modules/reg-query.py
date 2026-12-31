@@ -12,24 +12,24 @@ class NXCModule:
     supported_protocols = ["smb", "mssql"]
     category = CATEGORY.ENUMERATION
 
-    REG_TYPE_MAP = {
-        rrp.REG_NONE: "REG_NONE",
-        rrp.REG_SZ: "REG_SZ",
-        rrp.REG_EXPAND_SZ: "REG_EXPAND_SZ",
-        rrp.REG_BINARY: "REG_BINARY",
-        rrp.REG_DWORD: "REG_DWORD",
-        rrp.REG_DWORD_BIG_ENDIAN: "REG_DWORD",
-        rrp.REG_LINK: "REG_SZ",
-        rrp.REG_MULTI_SZ: "REG_MULTI_SZ",
-        rrp.REG_QWORD: "REG_QWORD",
+    REG_TYPES = {
+        "REG_NONE": rrp.REG_NONE,
+        "REG_SZ": rrp.REG_SZ,
+        "REG_EXPAND_SZ": rrp.REG_EXPAND_SZ,
+        "REG_BINARY": rrp.REG_BINARY,
+        "REG_DWORD": rrp.REG_DWORD,
+        "REG_DWORD_BIG_ENDIAN": rrp.REG_DWORD_BIG_ENDIAN,
+        "REG_LINK": rrp.REG_LINK,
+        "REG_MULTI_SZ": rrp.REG_MULTI_SZ,
+        "REG_QWORD": rrp.REG_QWORD,
     }
-    REG_TYPE_MAP_INV = {v: k for k, v in REG_TYPE_MAP.items()}
 
     def __init__(self, context=None, module_options=None):
         self.context = context
         self.module_options = module_options
         self.delete = False
         self.type = None
+        self.type_name = None
         self.value = None
         self.key = None
         self.path = None
@@ -65,19 +65,19 @@ class NXCModule:
         if "VALUE" in module_options:
             self.value = module_options["VALUE"]
             if "TYPE" in module_options:
-                type_str = module_options["TYPE"]
-                if "WORD" in type_str:
+                self.type_name = module_options["TYPE"]
+                if "WORD" in self.type_name:
                     try:
                         self.value = int(self.value)
                     except Exception as e:
                         context.log.fail(f"Invalid registry value: {self.value}: {e}")
                         return
-                if type_str in self.REG_TYPE_MAP_INV:
-                    self.type = self.REG_TYPE_MAP_INV[type_str]
-                else:
-                    context.log.fail(f"Invalid registry value type specified: {type_str}")
+                if self.type_name not in self.REG_TYPES:
+                    context.log.fail(f"Invalid registry value type specified: {self.type_name}")
                     return
+                self.type = self.REG_TYPES[self.type_name]
             else:
+                self.type_name = "REG_SZ"
                 self.type = rrp.REG_SZ
 
         if module_options and "DELETE" in module_options and module_options["DELETE"].lower() == "true":
@@ -167,8 +167,7 @@ class NXCModule:
             return
 
         if self.value is not None:
-            type_str = self.REG_TYPE_MAP.get(self.type, "REG_SZ")
-            query = f"EXEC xp_regwrite N'{hive}', N'{subpath}', N'{key}', N'{type_str}', N'{self.value!s}';"
+            query = f"EXEC xp_regwrite N'{hive}', N'{subpath}', N'{key}', N'{self.type_name}', N'{self.value!s}';"
             connection.conn.sql_query(query)
             if connection.conn.lastError:
                 context.log.fail(f"Failed to call xp_regwrite: {connection.conn.lastError}")
