@@ -25,6 +25,19 @@ class NXCModule:
     }
     # xp_regwrite rejects the other types ("Registry Type Invalid") or silently ignores them (REG_BINARY)
     MSSQL_REG_TYPES = ["REG_SZ", "REG_DWORD"]
+    HIVE_MAP = {
+        "HKEY_LOCAL_MACHINE": "HKEY_LOCAL_MACHINE",
+        "HKEY_CURRENT_USER": "HKEY_CURRENT_USER",
+        "HKEY_CLASSES_ROOT": "HKEY_CLASSES_ROOT",
+        "HKLM": "HKEY_LOCAL_MACHINE",
+        "HKCU": "HKEY_CURRENT_USER",
+        "HKCR": "HKEY_CLASSES_ROOT",
+    }
+    HIVE_OPENERS = {
+        "HKEY_LOCAL_MACHINE": rrp.hOpenLocalMachine,
+        "HKEY_CURRENT_USER": rrp.hOpenCurrentUser,
+        "HKEY_CLASSES_ROOT": rrp.hOpenClassesRoot,
+    }
 
     def __init__(self, context=None, module_options=None):
         self.context = context
@@ -89,35 +102,19 @@ class NXCModule:
         if module_options and "DELETE" in module_options and module_options["DELETE"].lower() == "true":
             self.delete = True
 
-    def _parse_registry_path(self, full_path):
-        hive_map = {
-            "HKEY_LOCAL_MACHINE": "HKEY_LOCAL_MACHINE",
-            "HKEY_CURRENT_USER": "HKEY_CURRENT_USER",
-            "HKEY_CLASSES_ROOT": "HKEY_CLASSES_ROOT",
-            "HKLM": "HKEY_LOCAL_MACHINE",
-            "HKCU": "HKEY_CURRENT_USER",
-            "HKCR": "HKEY_CLASSES_ROOT",
-        }
+    def parse_registry_path(self, full_path):
         upper = full_path.upper()
-        for prefix, full_hive in hive_map.items():
+        for prefix, full_hive in self.HIVE_MAP.items():
             if upper.startswith(prefix):
                 subpath = full_path[len(prefix):].lstrip("\\")
                 return full_hive, subpath
         return None, None
 
-    def _registry_smb(self, context, connection, hive, subpath, key):
+    def registry_smb(self, context, connection, hive, subpath, key):
         try:
             with RemoteOperations(connection.conn, False) as remote_ops:
                 remote_ops.enableRegistry()
-                hive_openers = {
-                    "HKEY_LOCAL_MACHINE": rrp.hOpenLocalMachine,
-                    "HKEY_CURRENT_USER": rrp.hOpenCurrentUser,
-                    "HKEY_CLASSES_ROOT": rrp.hOpenClassesRoot,
-                }
-                if hive not in hive_openers:
-                    context.log.fail(f"Unsupported registry hive: {hive}")
-                    return
-                ans = hive_openers[hive](remote_ops._RemoteOperations__rrp)
+                ans = self.HIVE_OPENERS[hive](remote_ops._RemoteOperations__rrp)
                 reg_handle = ans["phKey"]
                 ans = rrp.hBaseRegOpenKey(remote_ops._RemoteOperations__rrp, reg_handle, subpath)
                 key_handle = ans["phkResult"]
@@ -157,7 +154,7 @@ class NXCModule:
     def sql_literal(self, text):
         return "N'" + text.replace("'", "''") + "'"
 
-    def _registry_mssql(self, context, connection, hive, subpath, key):
+    def registry_mssql(self, context, connection, hive, subpath, key):
         target = f"{self.sql_literal(hive)}, {self.sql_literal(subpath)}, {self.sql_literal(key)}"
         if self.delete:
             query = f"EXEC xp_regread {target};"
@@ -202,12 +199,12 @@ class NXCModule:
                 context.log.highlight(f"{value}: {data}")
 
     def on_admin_login(self, context, connection):
-        hive, subpath = self._parse_registry_path(self.path)
+        hive, subpath = self.parse_registry_path(self.path)
         if not hive:
             context.log.fail(f"Could not parse registry hive from path: {self.path}")
             return
 
         if context.protocol == "mssql":
-            self._registry_mssql(context, connection, hive, subpath, self.key)
+            self.registry_mssql(context, connection, hive, subpath, self.key)
         elif context.protocol == "smb":
-            self._registry_smb(context, connection, hive, subpath, self.key)
+            self.registry_smb(context, connection, hive, subpath, self.key)
