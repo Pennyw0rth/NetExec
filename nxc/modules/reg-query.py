@@ -194,9 +194,11 @@ class NXCModule:
                 context.log.fail(f"No result for {subpath}\\{key}")
                 return
             for row in rows:
-                value = row.get("Value")
-                data = row.get("Data")
-                context.log.highlight(f"{value}: {data}")
+                data = row["Data"]
+                if data is None:
+                    # NULL data is either an empty string, or a REG_MULTI_SZ which comes back as one row per string in "Value"
+                    data = "" if row["Value"].lower() == key.lower() else row["Value"]
+                context.log.highlight(f"{key}: {data}")
 
     def on_admin_login(self, context, connection):
         hive, subpath = self.parse_registry_path(self.path)
