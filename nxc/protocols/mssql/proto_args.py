@@ -42,4 +42,5 @@ def proto_args(parser, parents):
     mapping_enum_group.add_argument("--rid-brute", nargs="?", type=int, const=4000, metavar="MAX_RID", help="enumerate users by bruteforcing RIDs")
     mapping_enum_group.add_argument("--get-sid", action="store_true", help="get the domain SID")
     mapping_enum_group.add_argument("--list-backups", action="store_true", help="dump database backups path")
+    mapping_enum_group.add_argument("--list-jobs", action="store_true", help="list SQL Agent jobs and their step commands (may expose credentials)")
     return parser
