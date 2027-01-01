@@ -240,15 +240,19 @@ class DPAPITriage:
 
     def triage_chromium(self, masterkeys: list[Masterkey]):
         cng_chromekey = None
-        # We need the CNG triage to recover Chrome passwords since Chrome v137
+        # We need the CNG triage to recover Chrome passwords since Chrome v137.
+        # Chrome v157+ use "Google Chromekey2" (flag 4). Grab whichever is present, preferring Chromekey2.
         try:
             cng_triage = CngTriage(target=self.target, conn=self.conn, masterkeys=masterkeys)
             for cng_file in cng_triage.triage_system_cng():
-                if cng_file.cng_blob["Name"].decode("utf-16le").rstrip("\0") == "Google Chromekey1":
-                    self.connection.logger.debug("Found CNG Google ChromeKey1\n")
+                cng_blob_name = cng_file.cng_blob["Name"].decode("utf-16le").rstrip("\0")
+                if cng_blob_name.startswith("Google Chromekey"):
+                    self.connection.logger.debug(f"Found CNG {cng_blob_name}\n")
                     cng_chromekey = cng_file.decrypted_private_key
+                    if cng_blob_name == "Google Chromekey2":
+                        break
         except Exception as e:
-            self.connection.logger.debug(f"Error while getting CNG ChromeKey1: {e}")
+            self.connection.logger.debug(f"Error while getting CNG Google Chromekey: {e}")
 
         # Collect Chrome Based Browser stored secrets
         def browser_callback(secret):
