@@ -42,6 +42,7 @@ from nxc.connection import connection
 from nxc.helpers.bloodhound import add_user_bh
 from nxc.helpers.pfx import certificate_options
 from nxc.helpers.misc import get_bloodhound_info, convert, d2b, parse_argument, sanitize_dns
+from nxc.helpers.trusts import TRUST_DIRECTION, TRUST_TYPE, format_trust_attributes
 from nxc.logger import NXCAdapter
 from nxc.protocols.ldap.bloodhound import BloodHound, resolve_collection_methods
 from nxc.protocols.ldap.gmsa import MSDS_MANAGEDPASSWORD_BLOB
@@ -989,42 +990,9 @@ class ldap(connection):
                 trust_type = int(trust["trustType"])
                 trust_attributes = int(trust["trustAttributes"])
 
-                # See: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e9a2d23c-c31e-4a6f-88a0-6646fdb51a3c
-                trust_attribute_flags = {
-                    0x1:    "Non-Transitive",
-                    0x2:    "Uplevel-Only",
-                    0x4:    "Quarantined Domain",
-                    0x8:    "Forest Transitive",
-                    0x10:   "Cross Organization",
-                    0x20:   "Within Forest",
-                    0x40:   "Treat as External",
-                    0x80:   "Uses RC4 Encryption",
-                    0x200:  "Cross Organization No TGT Delegation",
-                    0x800:  "Cross Organization Enable TGT Delegation",
-                    0x2000: "PAM Trust"
-                }
-
-                # For check if multiple posibble flags, like Uplevel-Only, Treat as External
-                trust_attributes_text = ", ".join(
-                    text for flag, text in trust_attribute_flags.items()
-                    if trust_attributes & flag
-                ) or "Other"  # If Trust attrs not known
-
-                # Convert trust direction/type to human-readable format
-                direction_text = {
-                    0: "Disabled",
-                    1: "Inbound",
-                    2: "Outbound",
-                    3: "Bidirectional",
-                }[trust_direction]
-
-                trust_type_text = {
-                    1: "Windows NT",
-                    2: "Active Directory",
-                    3: "Kerberos",
-                    4: "Unknown",
-                    5: "Azure Active Directory",
-                }[trust_type]
+                trust_attributes_text = format_trust_attributes(trust_attributes)
+                direction_text = TRUST_DIRECTION[trust_direction]
+                trust_type_text = TRUST_TYPE[trust_type]
 
                 self.logger.info(f"Processing trusted domain: {trust_name} ({trust_flat_name})")
                 self.logger.info(f"Trust type: {trust_type_text}, Direction: {direction_text}, Trust Attributes: {trust_attributes_text}")
@@ -1037,14 +1005,13 @@ class ldap(connection):
                 # Try to find domain controllers in trusted domain using DNS
                 # Check if we can resolve the trusted domain's DC using DNS
                 dc_dns_name = f"_ldap._tcp.dc._msdcs.{trust_name}"
+                # One header per trust, then one line per DC, shown even if the SRV lookup fails
+                self.logger.success(f"{trust_name} -> {direction_text} -> {trust_attributes_text}")
                 try:
                     srv_records = resolv.resolve(dc_dns_name, "SRV", tcp=self.args.dns_tcp)
                     self.logger.info(f"Found domain controllers for trusted domain {trust_name} via DNS:")
                     for srv in srv_records:
-                        dc_hostname = str(srv.target).rstrip(".")
-                        self.logger.success(f"Found DC in trusted domain: {colored(dc_hostname, host_info_colors[0], attrs=['bold'])}")
-                        self.logger.highlight(f"{trust_name} -> {direction_text} -> {trust_attributes_text}")
-                        resolve_and_display_hostname(dc_hostname)
+                        resolve_and_display_hostname(str(srv.target).rstrip("."))
                 except Exception as e:
                     self.logger.fail(f"Failed to resolve DCs for {trust_name} via DNS: {e}")
             else:
