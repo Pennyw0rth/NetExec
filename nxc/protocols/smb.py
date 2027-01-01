@@ -2296,6 +2296,11 @@ class smb(connection):
             else:
                 self.enable_remoteops(regsecret=(self.args.sam == "regdump"))
                 if not (self.remote_ops and self.bootkey):
+                    if self.remote_ops:   # enableRegistry() may have started RemoteRegistry; restore it even without a bootkey
+                        try:
+                            self.remote_ops.finish()
+                        except (SessionError, DCERPCException, OSError) as e:
+                            self.logger.debug(f"Error calling remote_ops.finish(): {e}")
                     return
                 if self.args.sam == "regdump":
                     SAM = RegSecretsSAMHashes(self.bootkey, remoteOps=self.remote_ops, perSecretCallback=lambda secret: add_sam_hash(secret, host_id), history=self.args.history)
@@ -2407,6 +2412,11 @@ class smb(connection):
                 # --dpapi calls lsa() without --lsa, so it gets the default regdump mode too
                 self.enable_remoteops(regsecret=(self.args.lsa != "secdump"))
                 if not (self.remote_ops and self.bootkey):
+                    if self.remote_ops:   # enableRegistry() may have started RemoteRegistry; restore it even without a bootkey
+                        try:
+                            self.remote_ops.finish()
+                        except (SessionError, DCERPCException, OSError) as e:
+                            self.logger.debug(f"Error calling remote_ops.finish(): {e}")
                     return
                 if self.args.lsa != "secdump":
                     LSA = RegSecretsLSASecrets(self.bootkey, self.remote_ops, perSecretCallback=lambda secret_type, secret: add_lsa_secret(secret))
