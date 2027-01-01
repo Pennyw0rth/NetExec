@@ -85,6 +85,17 @@ def process_targets(args):
     return targets
 
 
+def split_target_port(target):
+    """Split a host:port or [ipv6]:port target into (host, port), port is None for a bare host or IPv6 address"""
+    if target.startswith("[") and "]:" in target:
+        host, port = target[1:].split("]:")
+    elif target.count(":") == 1:
+        host, port = target.split(":")
+    else:
+        return target, None
+    return (host, port) if port.isdigit() else (target, None)
+
+
 def get_local_ips():
     """Get the local IP address using netifaces library."""
     interfaces = netifaces.interfaces()

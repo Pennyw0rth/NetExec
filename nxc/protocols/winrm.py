@@ -113,9 +113,11 @@ class winrm(connection):
             "Authorization": "Negotiate TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw=="
         }
 
+        # --port is a list, a port from the target is a single int used for http and https
+        ports = self.port if isinstance(self.port, list) else [self.port]
         for protocol in self.args.check_proto:
             endpoints[protocol] = {}
-            endpoints[protocol]["port"] = self.port[self.args.check_proto.index(protocol)] if len(self.port) == 2 else self.port[0]
+            endpoints[protocol]["port"] = ports[self.args.check_proto.index(protocol)] if len(ports) == 2 else ports[0]
             endpoints[protocol]["url"] = "{}://{}:{}/wsman".format(
                 protocol,
                 self.host if not self.is_ipv6 else f"[{self.host}]",
