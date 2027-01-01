@@ -2307,12 +2307,13 @@ class smb(connection):
             self.output_filename = self.output_file_template.format(output_folder="sam")
             SAM.dump()
             SAM.export(self.output_filename)
-            SAM.finish()
+            if self.args.sam in ("secdump", "nlsdump"):   # RegSecretsSAMHashes (regdump) has no finish()
+                SAM.finish()
             self.logger.success(f"Added {highlight(add_sam_hash.sam_hashes)} SAM hashes to the database")
 
             if self.args.sam == "nlsdump":
                 nls.cleanup_local()
-            elif self.args.sam != "regdump":
+            else:
                 try:
                     self.remote_ops.finish()
                 except Exception as e:
@@ -2420,7 +2421,8 @@ class smb(connection):
             LSA.exportCached(self.output_filename)
             LSA.dumpSecrets()
             LSA.exportSecrets(self.output_filename)
-            LSA.finish()
+            if self.args.lsa in ("secdump", "nlsdump"):   # RegSecretsLSASecrets (regdump) has no finish()
+                LSA.finish()
             if not quiet:
                 self.logger.success(f"Dumped {highlight(add_lsa_secret.secrets)} LSA secrets to {self.output_filename + '.secrets'} and {self.output_filename + '.cached'}")
 
