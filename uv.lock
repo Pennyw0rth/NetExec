@@ -1253,6 +1253,7 @@ dependencies = [
     { name = "masky" },
     { name = "neo4j" },
     { name = "netifaces" },
+    { name = "nls-runtime-nxc" },
     { name = "paramiko" },
     { name = "pefile" },
     { name = "psycopg", extra = ["binary"] },
@@ -1294,6 +1295,7 @@ requires-dist = [
     { name = "masky", specifier = ">=0.2.1" },
     { name = "neo4j", specifier = ">=5.0.0" },
     { name = "netifaces", specifier = ">=0.11.0,<0.12.0" },
+    { name = "nls-runtime-nxc", specifier = ">=3.12.8" },
     { name = "paramiko", specifier = ">=3.3.1" },
     { name = "pefile", specifier = ">=2024.8.26,<2025.0.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },
@@ -1324,6 +1326,15 @@ name = "netifaces"
 version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/a6/91/86a6eac449ddfae239e93ffc1918cf33fd9bab35c04d1e963b311e347a73/netifaces-0.11.0.tar.gz", hash = "sha256:043a79146eb2907edf439899f262b3dfe41717d34124298ed281139a8b93ca32", size = 30106, upload-time = "2021-05-31T08:33:02.506Z" }
+
+[[package]]
+name = "nls-runtime-nxc"
+version = "3.12.8"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/bb/bf449f1b61923094688394b3d2523415937fa639bbe6f3606fb1721d2b8b/nls_runtime_nxc-3.12.8.tar.gz", hash = "sha256:8810b5e162ebc7e5773772f9f56258622f13e44583d3dad5549cb74e1ec0eb44", size = 3310742, upload-time = "2026-12-21T17:45:02.836Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7a/dd/a8577e34a3b09f401c7e6aadaab5a43a933ea11126c1f0cddf97923c4893/nls_runtime_nxc-3.12.8-py3-none-any.whl", hash = "sha256:795196c1c853374bf30253bb5714f93f35656b799d99a8d0df25355b2a04d1ec", size = 3325838, upload-time = "2026-12-21T17:45:00.845Z" },
+]
 
 [[package]]
 name = "oscrypto"

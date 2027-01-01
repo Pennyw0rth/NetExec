@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import nls_runtime_nxc
 
 block_cipher = None
 
@@ -10,7 +11,8 @@ a = Analysis(
      datas=[
         ('./nxc/protocols', 'nxc/protocols'),
         ('./nxc/data', 'nxc/data'),
-        ('./nxc/modules', 'nxc/modules')
+        ('./nxc/modules', 'nxc/modules'),
+        (str(nls_runtime_nxc.RUNTIME_DIR), 'nls_runtime_nxc/runtime')
      ],
      hiddenimports=[
         'aardwolf',
@@ -103,6 +105,7 @@ a = Analysis(
         'psycopg',
         'psycopg_binary',
         'wim_nxc',
+        'nls_runtime_nxc',
      ],
      hookspath=['./nxc/.hooks'],
      runtime_hooks=[],
