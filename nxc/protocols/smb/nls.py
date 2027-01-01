@@ -139,13 +139,17 @@ class NLSDump:
         return LocalOperations(system_path).getBootKey()
 
     def cleanup_remote(self):
-        share_dump = f"{self.remote_share_dir}\\dump.enc"
-        share_key = f"{self.remote_share_dir}\\dump.enc.key"
-        for remote_path in (*self.uploaded, share_dump, share_key):
+        for remote_path in self.uploaded:
             try:
                 self.connection.conn.deleteFile(self.share, remote_path)
             except (OSError, SessionError) as e:
                 self.logger.fail(f"Could not delete {remote_path}: {e}")
+        # dump.enc / dump.enc.key are not created if the payload was blocked before writing them, so a missing file here is expected, not a failure
+        for remote_path in (f"{self.remote_share_dir}\\dump.enc", f"{self.remote_share_dir}\\dump.enc.key"):
+            try:
+                self.connection.conn.deleteFile(self.share, remote_path)
+            except (OSError, SessionError) as e:
+                self.logger.debug(f"Could not delete {remote_path}: {e}")
         try:
             self.connection.conn.deleteDirectory(self.share, self.remote_share_dir)
         except (OSError, SessionError) as e:
