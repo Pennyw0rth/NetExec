@@ -2321,7 +2321,7 @@ class smb(connection):
             else:
                 try:
                     self.remote_ops.finish()
-                except Exception as e:
+                except (SessionError, DCERPCException, OSError) as e:
                     self.logger.debug(f"Error calling remote_ops.finish(): {e}")
         except SessionError as e:
             if "STATUS_ACCESS_DENIED" in e.getErrorString():
@@ -2441,7 +2441,7 @@ class smb(connection):
             else:
                 try:
                     self.remote_ops.finish()
-                except Exception as e:
+                except (SessionError, DCERPCException, OSError) as e:
                     self.logger.debug(f"Error calling remote_ops.finish(): {e}")
         except SessionError as e:
             if "STATUS_ACCESS_DENIED" in e.getErrorString():
