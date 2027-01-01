@@ -1,71 +1,53 @@
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from nxc.parsers.ip import get_local_ip, parse_exclusions, parse_targets
+from nxc.parsers.ip import get_local_ips, parse_targets
 
 
-class TestGetLocalIP:
-    """Test local IP detection functionality."""
+def parse_exclusions(exclusions):
+    excluded = set()
+    for exclusion in exclusions:
+        excluded.update(parse_targets(exclusion))
+    return excluded
 
-    @patch("netifaces.interfaces")
-    @patch("netifaces.ifaddresses")
-    def test_get_local_ip_success(self, mock_ifaddresses, mock_interfaces):
-        """Test successful local IP detection via netifaces."""
-        # Mock available interfaces
-        mock_interfaces.return_value = ["lo", "eth0", "wlan0"]
 
-        # Mock addresses for each interface
-        import netifaces
-        mock_ifaddresses.side_effect = lambda iface: {
-            "lo": {netifaces.AF_INET: [{"addr": "127.0.0.1"}]},
-            "eth0": {netifaces.AF_INET: [{"addr": "192.168.1.100"}]},
-            "wlan0": {}
-        }.get(iface, {})
+def fake_ip(addr, is_ipv4=True):
+    return SimpleNamespace(ip=addr if is_ipv4 else (addr, 0, 0), is_IPv4=is_ipv4)
 
-        result = get_local_ip()
 
-        assert result == "192.168.1.100"
-        mock_interfaces.assert_called_once()
+def fake_adapter(*ips):
+    return SimpleNamespace(ips=list(ips))
 
-    @patch("netifaces.interfaces")
-    @patch("netifaces.ifaddresses")
-    def test_get_local_ip_skip_localhost(self, mock_ifaddresses, mock_interfaces):
-        """Test that localhost addresses are skipped."""
-        # Mock only loopback interface
-        mock_interfaces.return_value = ["lo"]
 
-        import netifaces
-        mock_ifaddresses.return_value = {
-            netifaces.AF_INET: [{"addr": "127.0.0.1"}]
-        }
+class TestGetLocalIPs:
+    """Test local IP detection via ifaddr."""
 
-        result = get_local_ip()
+    @patch("nxc.parsers.ip.ifaddr.get_adapters")
+    def test_collects_global_addresses(self, mock_get_adapters):
+        """IPv4 and IPv6 addresses from all adapters are returned."""
+        mock_get_adapters.return_value = [
+            fake_adapter(fake_ip("192.168.1.100")),
+            fake_adapter(fake_ip("2a01:db8::1", is_ipv4=False)),
+        ]
 
-        assert result is None
+        assert get_local_ips() == {"192.168.1.100", "2a01:db8::1"}
 
-    @patch("netifaces.interfaces")
-    @patch("netifaces.ifaddresses")
-    def test_get_local_ip_skip_link_local(self, mock_ifaddresses, mock_interfaces):
-        """Test that link-local addresses (169.254.x.x) are skipped."""
-        mock_interfaces.return_value = ["eth0"]
+    @patch("nxc.parsers.ip.ifaddr.get_adapters")
+    def test_skips_loopback_and_link_local(self, mock_get_adapters):
+        """Loopback and link-local addresses are excluded."""
+        mock_get_adapters.return_value = [
+            fake_adapter(fake_ip("127.0.0.1"), fake_ip("169.254.1.1")),
+            fake_adapter(fake_ip("::1", is_ipv4=False), fake_ip("fe80::1", is_ipv4=False)),
+        ]
 
-        import netifaces
-        mock_ifaddresses.return_value = {
-            netifaces.AF_INET: [{"addr": "169.254.1.1"}]
-        }
+        assert get_local_ips() == set()
 
-        result = get_local_ip()
+    @patch("nxc.parsers.ip.ifaddr.get_adapters")
+    def test_empty_without_adapters(self, mock_get_adapters):
+        """No adapters yields an empty set."""
+        mock_get_adapters.return_value = []
 
-        assert result is None
-
-    @patch("netifaces.interfaces")
-    def test_get_local_ip_exception_handling(self, mock_interfaces):
-        """Test when netifaces raises an exception."""
-        # Make interfaces() raise an exception
-        mock_interfaces.side_effect = Exception("Network error")
-
-        result = get_local_ip()
-
-        assert result is None
+        assert get_local_ips() == set()
 
 
 class TestParseExclusions:

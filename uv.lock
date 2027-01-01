@@ -860,6 +860,15 @@ wheels = [
 ]
 
 [[package]]
+name = "ifaddr"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/ac/fb4c578f4a3256561548cd825646680edcadb9440f3f68add95ade1eb791/ifaddr-0.2.0.tar.gz", hash = "sha256:cc0cbfcaabf765d44595825fb96a99bb12c79716b73b44330ea38ee2b0c4aed4", size = 10485, upload-time = "2022-06-15T21:40:27.561Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl", hash = "sha256:085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748", size = 12314, upload-time = "2022-06-15T21:40:25.756Z" },
+]
+
+[[package]]
 name = "impacket"
 version = "0.14.0.dev0+20261216.92948.0b1d1555"
 source = { git = "https://github.com/fortra/impacket#0b1d15555abfcc71c9990b84e7a50d5008488107" }
@@ -1248,11 +1257,11 @@ dependencies = [
     { name = "cryptography" },
     { name = "dploot" },
     { name = "dsinternals" },
+    { name = "ifaddr" },
     { name = "impacket" },
     { name = "lsassy" },
     { name = "masky" },
     { name = "neo4j" },
-    { name = "netifaces" },
     { name = "paramiko" },
     { name = "pefile" },
     { name = "psycopg", extra = ["binary"] },
@@ -1266,7 +1275,6 @@ dependencies = [
     { name = "rich" },
     { name = "sqlalchemy" },
     { name = "termcolor" },
-    { name = "terminaltables3" },
     { name = "wim-nxc" },
     { name = "xmltodict" },
 ]
@@ -1289,11 +1297,11 @@ requires-dist = [
     { name = "cryptography", specifier = ">=42.0.8" },
     { name = "dploot", specifier = ">=4.1.3" },
     { name = "dsinternals", specifier = ">=1.2.4" },
+    { name = "ifaddr", specifier = ">=0.2.0" },
     { name = "impacket", git = "https://github.com/fortra/impacket" },
     { name = "lsassy", specifier = ">=3.1.11" },
     { name = "masky", specifier = ">=0.2.1" },
     { name = "neo4j", specifier = ">=5.0.0" },
-    { name = "netifaces", specifier = ">=0.11.0,<0.12.0" },
     { name = "paramiko", specifier = ">=3.3.1" },
     { name = "pefile", specifier = ">=2024.8.26,<2025.0.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.1.0" },
@@ -1307,7 +1315,6 @@ requires-dist = [
     { name = "rich", specifier = ">=13.3.5" },
     { name = "sqlalchemy", specifier = ">=2.0.4" },
     { name = "termcolor", specifier = ">=2.4.0" },
-    { name = "terminaltables3", specifier = ">=4.0.0" },
     { name = "wim-nxc", specifier = ">=0.1.0" },
     { name = "xmltodict", specifier = ">=0.13.0" },
 ]
@@ -1318,12 +1325,6 @@ dev = [
     { name = "ruff" },
     { name = "shiv" },
 ]
-
-[[package]]
-name = "netifaces"
-version = "0.11.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a6/91/86a6eac449ddfae239e93ffc1918cf33fd9bab35c04d1e963b311e347a73/netifaces-0.11.0.tar.gz", hash = "sha256:043a79146eb2907edf439899f262b3dfe41717d34124298ed281139a8b93ca32", size = 30106, upload-time = "2021-05-31T08:33:02.506Z" }
 
 [[package]]
 name = "oscrypto"
@@ -2113,15 +2114,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/46/79/cf31d7a93a8fdc6aa0fbb665be84426a8c5a557d9240b6239e9e11e35fc5/termcolor-3.3.0.tar.gz", hash = "sha256:348871ca648ec6a9a983a13ab626c0acce02f515b9e1983332b17af7979521c5", size = 14434, upload-time = "2025-12-29T12:55:21.882Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/33/d1/8bb87d21e9aeb323cc03034f5eaf2c8f69841e40e4853c2627edf8111ed3/termcolor-3.3.0-py3-none-any.whl", hash = "sha256:cf642efadaf0a8ebbbf4bc7a31cec2f9b5f21a9f726f4ccbb08192c9c26f43a5", size = 7734, upload-time = "2025-12-29T12:55:20.718Z" },
-]
-
-[[package]]
-name = "terminaltables3"
-version = "4.0.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/55/9b/9abd7feb0cf552061cfa452c22773f3158cdad877ad5623f13edfa07116f/terminaltables3-4.0.0.tar.gz", hash = "sha256:4e3eefe209aa89005a0a34d1525739424569729ee29b5e64a8dd51c5ebdab77f", size = 12777, upload-time = "2024-07-21T17:07:26.223Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/66/6053d908e5789877ee702c102935634961a731e3db7d1caa2f1201a99598/terminaltables3-4.0.0-py3-none-any.whl", hash = "sha256:93b4c722f35400a7869cd630e2bbab616b129d1c47c628765c7f47baab2ca270", size = 15806, upload-time = "2024-07-21T17:07:24.85Z" },
 ]
 
 [[package]]

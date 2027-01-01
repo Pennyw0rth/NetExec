@@ -8,7 +8,9 @@ from os.path import exists
 from os.path import join as path_join
 from textwrap import dedent
 from requests import get, post, ConnectionError
-from terminaltables3 import AsciiTable
+from rich.box import ASCII
+from rich.console import Console
+from rich.table import Table
 from termcolor import colored
 
 from nxc.loaders.protocolloader import ProtocolLoader
@@ -17,11 +19,14 @@ from nxc.database import create_db_engine, open_config, get_workspace, get_db, w
 
 
 def print_table(data, title=None):
+    headers, *rows = data
+    table = Table(title=title, box=ASCII, header_style="bold cyan", title_style="bold", border_style="bright_black")
+    for header in headers:
+        table.add_column(str(header))
+    for row in rows:
+        table.add_row(*[str(cell) for cell in row])
     print()
-    table = AsciiTable(data)
-    if title:
-        table.title = title
-    print(table.table)
+    Console().print(table)
     print()
 
 

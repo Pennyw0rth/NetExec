@@ -1,4 +1,4 @@
-import netifaces
+import ifaddr
 from ipaddress import ip_address, ip_network, summarize_address_range, ip_interface
 from nxc.helpers.logger import highlight
 from nxc.helpers.misc import identify_target_file
@@ -86,28 +86,16 @@ def process_targets(args):
 
 
 def get_local_ips():
-    """Get the local IP address using netifaces library."""
-    interfaces = netifaces.interfaces()
+    """Get the local IP addresses using the ifaddr library."""
     ips = set()
-
-    for interface in interfaces:
-        # Skip loopback interface
-        if interface == "lo" or interface.startswith("lo"):
-            continue
-
-        addresses = netifaces.ifaddresses(interface)
-        if netifaces.AF_INET in addresses:
-            for addr_info in addresses[netifaces.AF_INET]:
-                ip = addr_info.get("addr")
-                # Skip localhost and link-local addresses
-                if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
-                    ips.add(ip)
-        if netifaces.AF_INET6 in addresses:
-            for addr_info in addresses[netifaces.AF_INET6]:
-                ip = addr_info.get("addr")
-                # Skip localhost and link-local addresses
-                if ip and not ip.startswith("::1") and not ip.startswith("fe80::"):
-                    ips.add(ip)
+    for adapter in ifaddr.get_adapters():
+        for ip in adapter.ips:
+            # ifaddr stores IPv4 as a str and IPv6 as a (addr, flowinfo, scope_id) tuple
+            addr = ip.ip if ip.is_IPv4 else ip.ip[0]
+            # Skip localhost and link-local addresses
+            if addr.startswith(("127.", "169.254.", "::1", "fe80::")):
+                continue
+            ips.add(addr)
     return ips
 
 
