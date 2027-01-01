@@ -2172,8 +2172,8 @@ class smb(connection):
             self.logger.debug(f"Other error when attempting to download file {remote_path}: {e}")
             return False
 
-    def get_file_single(self, remote_path, download_path, silent=False):
-        share_name = self.args.share
+    def get_file_single(self, remote_path, download_path, silent=False, share=None):
+        share_name = share or self.args.share
         if self.args.append_host:
             download_path = sanitize_path_component(f"{self.hostname}-{remote_path}")
         if not silent:
@@ -2182,30 +2182,33 @@ class smb(connection):
             if self.download_file(share_name, remote_path, file.write):
                 if not silent:
                     self.logger.success(f"File '{remote_path}' was downloaded to '{download_path}'")
-            else:
-                self.logger.debug("Opening with READ alone failed, trying to open file with READ/WRITE access")
-                if self.download_file(share_name, remote_path, file.write, FILE_READ_DATA | FILE_WRITE_DATA):
-                    if not silent:
-                        self.logger.success(f"File '{remote_path}' was downloaded to '{download_path}'")
-                else:
-                    if not silent:
-                        self.logger.fail(f"Error downloading file '{remote_path}' from share '{share_name}'")
+                return True
+            self.logger.debug("Opening with READ alone failed, trying to open file with READ/WRITE access")
+            if self.download_file(share_name, remote_path, file.write, FILE_READ_DATA | FILE_WRITE_DATA):
+                if not silent:
+                    self.logger.success(f"File '{remote_path}' was downloaded to '{download_path}'")
+                return True
+            if not silent:
+                self.logger.fail(f"Error downloading file '{remote_path}' from share '{share_name}'")
+            return False
 
     def get_file(self):
         for src, dest in self.args.get_file:
             self.get_file_single(src, dest)
 
-    def download_folder(self, folder, dest, recursive=False, silent=False, base_dir=None, ignore_empty=False):
+    def download_folder(self, folder, dest, recursive=False, silent=False, base_dir=None, ignore_empty=False, share=None):
+        """Download a remote folder. Returns True only if every folder was listed and every file was downloaded."""
+        share = share or self.args.share
         folder = ntpath.normpath(folder)
         self.logger.debug(f"Downloading folder with args: {folder}, {dest}, Recursive: {recursive}, Silent: {silent}, Base dir: {base_dir}, Ignore empty: {ignore_empty}")
         base_folder = os.path.basename(folder)
         self.logger.debug(f"Base folder: {base_folder}")
 
         try:
-            items = self.conn.listPath(self.args.share, ntpath.join(folder, "*"))
+            items = self.conn.listPath(share, ntpath.join(folder, "*"))
         except SessionError as e:
             self.logger.error(f"Error listing folder '{folder}': {e}")
-            return
+            return False
         self.logger.debug(f"{len(items)} items in folder: {items}")
 
         filtered_items = [item for item in items if item.get_longname() not in [".", ".."]]
@@ -2221,17 +2224,18 @@ class smb(connection):
         resolved_folder = Path(local_folder_path).resolve()
         if resolved_folder != destination_path and destination_path not in resolved_folder.parents:
             self.logger.fail(f"Path traversal detected in '{folder}', skipping")
-            return
+            return False
 
         if not filtered_items and ignore_empty:
             self.logger.debug(f"Skipping empty folder '{folder}'")
-            return
+            return True
 
         # create the directory for this folder
         os.makedirs(local_folder_path, exist_ok=True)
         if not filtered_items and not silent:
             self.logger.display(f"Created empty directory '{local_folder_path}'")
 
+        complete = True
         for item in filtered_items:
             remote_item_name = item.get_longname()
             item_name = sanitize_path_component(remote_item_name)
@@ -2240,7 +2244,8 @@ class smb(connection):
 
             if item.is_directory() and recursive:
                 self.logger.debug(f"Found new directory to parse: {dir_path!r}")
-                self.download_folder(dir_path, dest, recursive, silent, base_dir or folder, ignore_empty)
+                if not self.download_folder(dir_path, dest, recursive, silent, base_dir or folder, ignore_empty, share):
+                    complete = False
             elif not item.is_directory():
                 remote_file_path = ntpath.join(folder, remote_item_name)
                 local_file_path = os.path.join(local_folder_path, item_name)
@@ -2248,13 +2253,17 @@ class smb(connection):
                 resolved = Path(local_file_path).resolve()
                 if destination_path not in resolved.parents:
                     self.logger.fail(f"Path traversal detected in '{item_name}', skipping")
+                    complete = False
                     continue
                 self.logger.debug(f"{dest=} {remote_file_path=} {relative_path=} {local_folder_path=} {local_file_path=}")
 
                 try:
-                    self.get_file_single(remote_file_path, local_file_path, silent)
+                    if not self.get_file_single(remote_file_path, local_file_path, silent, share):
+                        complete = False
                 except FileNotFoundError:
                     self.logger.fail(f"Error downloading file '{remote_file_path!r}' due to file not found (probably a race condition between listing and downloading)")
+                    complete = False
+        return complete
 
     def get_folder(self):
         recursive = self.args.recursive
@@ -2262,8 +2271,10 @@ class smb(connection):
         self.logger.debug(f"Recursive option set to {recursive}")
         self.logger.debug(f"Ignore empty folders option set to {ignore_empty}")
         for folder, dest in self.args.get_folder:
-            self.download_folder(folder, dest, recursive, self.args.silent, None, ignore_empty)
-            self.logger.success(f"Folder '{folder}' was downloaded to '{dest}'")
+            if self.download_folder(folder, dest, recursive, self.args.silent, None, ignore_empty):
+                self.logger.success(f"Folder '{folder}' was downloaded to '{dest}'")
+            else:
+                self.logger.fail(f"Folder '{folder}' was not downloaded completely to '{dest}'")
 
     def enable_remoteops(self, regsecret=False):
         try:
